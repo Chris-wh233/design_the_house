@@ -1,0 +1,455 @@
+import * as T from 'three'
+import { scene, dispose, unavailable } from './scene.js'
+import { V, centred } from './model.js'
+import { uid, dist, length, nearest, inRoom, clamp } from './geometry.js'
+import {
+  $,
+  B,
+  icon,
+  esc,
+  field,
+  pair,
+  section,
+  panel,
+  rail,
+  rows,
+  controls,
+  bottom,
+  toast,
+} from './ui.js'
+function material(tile) {
+  let c = document.createElement('canvas')
+  c.width = c.height = 512
+  let g = c.getContext('2d')
+  g.fillStyle = tile ? '#e0e4e1' : '#e4cdb0'
+  g.fillRect(0, 0, 512, 512)
+  let seed = 74,
+    rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  if (tile) {
+    g.strokeStyle = '#bdc5c0'
+    g.lineWidth = 2
+    for (let i = 0; i < 4; i++)
+      for (let j = 0; j < 4; j++) g.strokeRect(i * 128, j * 128, 128, 128)
+  } else
+    for (let y = 0; y < 512; y += 32) {
+      let shift = Math.floor(rand() * 240)
+      for (let x = shift - 256; x < 512; x += 256) {
+        g.fillStyle = `rgba(130,73,28,${rand() * 0.12})`
+        g.fillRect(x, y, 256, 32)
+        g.strokeStyle = '#a7835855'
+        g.lineWidth = 0.9
+        g.strokeRect(x, y, 256, 32)
+        for (let i = 0; i < 44; i++) {
+          g.fillStyle = rand() > 0.5 ? '#fff2d92e' : '#91603a1c'
+          g.fillRect(x + rand() * 195, y + rand() * 31, rand() * 70, 0.8)
+        }
+      }
+    }
+  let map = new T.CanvasTexture(c)
+  map.wrapS = map.wrapT = T.RepeatWrapping
+  map.repeat.setScalar(1 / 2000)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 4
+  return new T.MeshStandardMaterial({
+    map,
+    roughness: 0.86,
+    side: T.DoubleSide,
+  })
+}
+export function house(d, rs) {
+  let root = new T.Group(),
+    floor = [],
+    ceil = [],
+    walls = []
+  for (let r of rs) {
+    let path = (ps) => ps.map((p) => new T.Vector2(p[0], -p[1])),
+      shape = new T.Shape(path(r.ps))
+    shape.holes = r.holes.map((ps) => new T.Path(path(ps)))
+    let geo = new T.ShapeGeometry(shape)
+    geo.rotateX(-Math.PI / 2)
+    let f = new T.Mesh(geo, material(/卫|厨房|阳台|浴/.test(r.meta.name))),
+      c = new T.Mesh(
+        geo,
+        new T.MeshStandardMaterial({ color: 0xfdfbf8, side: T.DoubleSide }),
+      )
+    c.position.y = d.height
+    root.add(f, c)
+    floor.push(f)
+    ceil.push(c)
+  }
+  let wallMat = new T.MeshStandardMaterial({
+      color: 0xf5f3ed,
+      roughness: 0.95,
+    }),
+    capMat = new T.MeshStandardMaterial({ color: 0x66747a })
+  for (let w of d.walls) {
+    let L = length(w),
+      obj = new T.Group(),
+      [x, y] = w.a
+    obj.position.set(x, 0, y)
+    obj.rotation.y = -Math.atan2(w.b[1] - y, w.b[0] - x)
+    function piece(a, b, low, high) {
+      if (high - low < 1 || b - a < 1) return
+      let g = new T.BoxGeometry(b - a, high - low, d.thick)
+      let o = new T.Mesh(g, [
+        wallMat,
+        wallMat,
+        high === d.height ? capMat : wallMat,
+        wallMat,
+        wallMat,
+        wallMat,
+      ])
+      o.position.set((a + b) / 2, (low + high) / 2, 0)
+      obj.add(o)
+    }
+    let l = -d.thick / 2
+    for (let h of [...w.holes].sort((a, b) => a.x - b.x)) {
+      let a = h.x - h.w / 2,
+        b = h.x + h.w / 2
+      piece(l, a, 0, d.height)
+      if (h.type === 'window') piece(a, b, 0, 850)
+      piece(
+        a,
+        b,
+        h.type === 'door' ? 2100 : Math.min(d.height - 100, 2250),
+        d.height,
+      )
+      l = b
+    }
+    piece(l, L + d.thick / 2, 0, d.height)
+    walls.push(obj)
+    root.add(obj)
+  }
+  return { root, floor, ceil, walls }
+}
+export function canWalk(d, rs, x, z, boxes) {
+  if (!rs.some((r) => inRoom(r, [x, z]))) return false
+  for (let w of d.walls) {
+    let f = nearest(w, [x, z])
+    if (
+      f.d < d.thick / 2 + 165 &&
+      !w.holes.some(
+        (h) =>
+          h.type === 'door' && Math.abs(f.t * length(w) - h.x) < h.w / 2 - 160,
+      )
+    )
+      return false
+  }
+  return !boxes.some(
+    (b) =>
+      b.max.y > 50 &&
+      b.min.y < 1750 &&
+      x > b.min.x - 160 &&
+      x < b.max.x + 160 &&
+      z > b.min.z - 160 &&
+      z < b.max.z + 160,
+  )
+}
+export function space(app, arg) {
+  const s = scene()
+  if (!s) return unavailable(app)
+  const { world, cam, ctrl, canvas, cast } = s
+  let structure,
+    objs = [],
+    boxes = [],
+    preview,
+    held,
+    sel,
+    walk = false,
+    showStore = arg === 'store',
+    cut = false,
+    keys = new Set(),
+    yaw = 0,
+    pitch = 0,
+    mouse,
+    angle = 0,
+    guide
+  const d = () => app.d,
+    asset = (id) => d().assets.find((a) => a.id === id),
+    item = () => d().items.find((i) => i.id === sel)
+  let backdrop = new T.GridHelper(120000, 120, 0xced8da, 0xd1dbdc)
+  backdrop.position.y = -25
+  world.add(backdrop)
+  function refresh() {
+    if (structure) dispose(structure.root)
+    structure = house(d(), app.rs)
+    world.add(structure.root)
+    for (let g of objs) dispose(g)
+    objs = d().items.map((i) => {
+      const g = centred(asset(i.asset))
+      g.position.set(...i.pos)
+      g.rotation.y = (i.angle * Math.PI) / 180
+      g.traverse((o) => (o.userData.item = i.id))
+      world.add(g)
+      return g
+    })
+    boxes = objs.map((g) => new T.Box3().setFromObject(g))
+    highlight()
+    visibility()
+  }
+  function highlight() {
+    if (guide) dispose(guide)
+    guide = null
+    let i = d().items.findIndex((i) => i.id === sel)
+    if (i >= 0) {
+      guide = new T.BoxHelper(objs[i], 0x008069)
+      world.add(guide)
+    }
+  }
+  function visibility() {
+    structure.ceil.forEach((c) => (c.visible = walk))
+    structure.walls.forEach((o) => (o.scale.y = walk || !cut ? 1 : 0.27))
+    backdrop.visible = !walk
+    ctrl.enabled = !walk
+    cam.fov = walk ? 73 : 43
+    cam.updateProjectionMatrix()
+    $('.cross')?.remove()
+    if (walk)
+      $('#stage').insertAdjacentHTML('beforeend', '<div class="cross"></div>')
+  }
+  function overview() {
+    walk = false
+    visibility()
+    let b = new T.Box3().setFromObject(structure.root),
+      size = b.getSize(new T.Vector3()),
+      c = b.getCenter(new T.Vector3())
+    ctrl.target.copy(c)
+    let radius =
+      Math.max(
+        size.x / Math.max(0.38, cam.aspect),
+        size.z,
+        size.x * 0.77,
+        size.y * 1.9,
+      ) * 1.15
+    cam.position
+      .copy(c)
+      .add(new T.Vector3(0.3, 1.47, 1.07).multiplyScalar(radius))
+    cam.up.set(0, 1, 0)
+    ctrl.update()
+  }
+  function enter(i = 0) {
+    walk = true
+    visibility()
+    let r = app.rs[i] || app.rs[0],
+      [x, z] = r.center
+    if (!canWalk(d(), app.rs, x, z, boxes)) {
+      outer: for (let radius = 250; radius < 10000; radius += 250)
+        for (let j = 0; j < 16; j++) {
+          let u = x + Math.cos((j * Math.PI) / 8) * radius,
+            v = z + Math.sin((j * Math.PI) / 8) * radius
+          if (inRoom(r, [u, v]) && canWalk(d(), app.rs, u, v, boxes)) {
+            x = u
+            z = v
+            break outer
+          }
+        }
+    }
+    cam.position.set(x, 1580, z)
+    yaw = 0
+    pitch = -0.15
+    look()
+  }
+  function look() {
+    cam.rotation.set(pitch, yaw, 0, 'YXZ')
+  }
+  function menu() {
+    let v = item(),
+      list = d().assets
+    $('#top').innerHTML = controls(
+      `<div class="float end">${B('cut', 'Layers', cut ? '完整墙高' : '低墙视图', cut ? 'on' : '', '切换墙高', walk)}</div>`,
+    )
+    $('#tools').innerHTML = rail(
+      [
+        ['overview', 'Box', '总览'],
+        ['walk', 'Footprints', '漫游'],
+        null,
+        ['library', 'Warehouse', '仓库'],
+        ['studio', 'PencilRuler', '制作'],
+      ],
+      showStore ? 'library' : walk ? 'walk' : 'overview',
+    )
+    $('#foot').innerHTML = walk ? '' : bottom()
+    $('#hint').innerHTML =
+      `<div class="float">${held ? '移动预览 · 单击摆放 · R 旋转 · Esc 退出' : walk ? 'W A S D 行走 · 拖动观察 · Esc 退出' : '拖动旋转 · 右键平移 · 滚轮缩放'}</div>`
+    let html = `<h2>${walk ? '室内漫游' : '三维空间'}<small>${app.rs.length} 个空间</small></h2><p>${walk ? '拖动鼠标环顾，使用 W A S D 行走。点击房间名快速到达。' : '已按户型生成空房。进入漫游查看天花板，也可打开仓库摆放自制家具。'}</p>${B(walk ? 'overview' : 'walk', walk ? 'Box' : 'Footprints', walk ? '返回总览' : '进入漫游', 'line wide')}${section('进入房间')}${rows(app.rs, 'visit')}<hr>${B('library', 'Warehouse', `我的仓库 · ${list.length} 件`, 'line wide')}`
+    if (showStore)
+      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>家具仓库<small>${list.length} 件</small></h2>${held ? `<div class="tip">正在摆放 ${esc(held.name)}${pair(B('turn', 'RotateCw', '旋转', 'line'), B('cancel', 'X', '取消', 'line'))}</div>` : ''}${list.map((a) => `<div class="row"><b style="background:${a.faces[0]?.color || '#ccc'}">${icon('Box')}</b><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '', '', '编辑副本')}${B('place:' + a.id, null, '摆放', 'line')}</small></div>`).join('') || '<p>这里会收纳你亲手制作的家具。前往工坊绘制线框，或先试试可编辑边桌。</p>'}`
+    if (v)
+      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
+    panel(html, B('studio', 'PencilRuler', '制作家具', 'primary wide'))
+    app.history()
+  }
+  function cancel() {
+    if (preview) dispose(preview)
+    held = preview = null
+    sel = null
+    highlight()
+  }
+  function place(a, moving = false) {
+    if (preview) dispose(preview)
+    held = a
+    angle = moving ? item().angle : 0
+    preview = centred(a)
+    preview.traverse((o) => {
+      if (o.material) {
+        o.material.transparent = true
+        o.material.opacity = 0.6
+      }
+    })
+    preview.rotation.y = (angle * Math.PI) / 180
+    preview.visible = false
+    world.add(preview)
+    document.body.classList.remove('open')
+  }
+  function update(fn) {
+    app.commit(fn)
+    refresh()
+    menu()
+  }
+  function action(a) {
+    let [k, i] = a.split(':'),
+      v = item()
+    if (k === 'turn' && held) {
+      angle = (angle + 45) % 360
+      preview.rotation.y = (angle * Math.PI) / 180
+      return
+    }
+    if (k === 'turn' && v) return update(() => (v.angle = (v.angle + 45) % 360))
+    if (k === 'delete' && v) {
+      cancel()
+      return update(() => (d().items = d().items.filter((q) => q !== v)))
+    }
+    if (k === 'relocate' && v) {
+      place(asset(v.asset), true)
+      menu()
+      return
+    }
+    if (['in', 'out'].includes(k)) {
+      s.zoom(k === 'in' ? 0.82 : 1.22)
+      return
+    }
+    if (k === 'cut') {
+      cut = !cut
+      visibility()
+      menu()
+      return
+    }
+    cancel()
+    showStore = k === 'library' || k === 'place' || k === 'cancel'
+    if (k === 'edit') return app.go('studio', i)
+    if (k === 'place') place(asset(i))
+    if (k === 'walk' || k === 'visit') enter(+i || 0)
+    if (k === 'overview' || k === 'fit') overview()
+    if (innerWidth <= 760 && k === 'library')
+      document.body.classList.add('open')
+    if (['visit', 'walk', 'overview'].includes(k))
+      document.body.classList.remove('open')
+    menu()
+  }
+  function input(k, n) {
+    let v = item()
+    if (!v) return
+    let pos = [...v.pos]
+    if (k !== 'angle') pos['xyz'.indexOf(k)] = n
+    if (!app.rs.some((r) => inRoom(r, [pos[0], pos[2]])))
+      return toast('家具中心应在房间内')
+    app.commit(() => {
+      v.pos = pos
+      if (k === 'angle') v.angle = n
+    })
+    refresh()
+    app.history()
+  }
+  function target(e) {
+    return cast(e).intersectObjects(structure.floor, false)[0]?.point
+  }
+  canvas.onpointerdown = (e) => {
+    if (e.button !== 0) return
+    canvas.setPointerCapture(e.pointerId)
+    mouse = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }
+  }
+  canvas.onpointermove = (e) => {
+    if (walk && mouse) {
+      yaw -= (e.clientX - mouse.x) * 0.004
+      pitch = clamp(pitch - (e.clientY - mouse.y) * 0.004, -1.48, 1.48)
+      mouse.x = e.clientX
+      mouse.y = e.clientY
+      look()
+    }
+    if (held) {
+      let p = target(e)
+      preview.visible = !!p
+      if (p) preview.position.set(p.x, item()?.pos[1] || 0, p.z)
+    }
+  }
+  canvas.onpointerup = (e) => {
+    let prev = mouse
+    mouse = null
+    if (!prev || Math.hypot(e.clientX - prev.sx, e.clientY - prev.sy) > 5)
+      return
+    if (held) {
+      let p = target(e)
+      if (!p) return toast('请点击室内地面')
+      let id = sel || uid(),
+        v = {
+          id,
+          asset: held.id,
+          angle,
+          pos: [Math.round(p.x), item()?.pos[1] || 0, Math.round(p.z)],
+        },
+        existing = item()
+      cancel()
+      sel = id
+      showStore = false
+      update(() => {
+        if (existing) Object.assign(existing, v)
+        else d().items.push(v)
+      })
+    } else {
+      sel = cast(e).intersectObjects(objs, true)[0]?.object.userData.item
+      showStore = false
+      highlight()
+      menu()
+      if (sel && innerWidth <= 760) document.body.classList.add('open')
+    }
+  }
+  const keyup = (e) => keys.delete(e.code),
+    blur = () => keys.clear()
+  window.addEventListener('keyup', keyup)
+  window.addEventListener('blur', blur)
+  s.frame = (dt) => {
+    if (!walk || !keys.size || $('dialog').open) return
+    let a = +keys.has('KeyD') - keys.has('KeyA'),
+      b = +keys.has('KeyS') - keys.has('KeyW'),
+      k = (dt * 2070) / Math.max(1, Math.hypot(a, b)),
+      pos = cam.position
+    let x = pos.x + k * (a * Math.cos(yaw) + b * Math.sin(yaw)),
+      z = pos.z + k * (b * Math.cos(yaw) - a * Math.sin(yaw))
+    if (canWalk(d(), app.rs, x, pos.z, boxes)) pos.x = x
+    if (canWalk(d(), app.rs, pos.x, z, boxes)) pos.z = z
+  }
+  function reset() {
+    cancel()
+    refresh()
+    overview()
+    menu()
+  }
+  reset()
+  if (showStore && innerWidth <= 760) document.body.classList.add('open')
+  return {
+    action,
+    input,
+    reset,
+    key(e) {
+      keys.add(e.code)
+      if (e.key === 'Escape') action(held ? 'cancel' : 'overview')
+      if (e.code === 'KeyR') action('turn')
+      if (e.key === 'Delete') action('delete')
+    },
+    dispose() {
+      window.removeEventListener('keyup', keyup)
+      window.removeEventListener('blur', blur)
+      s.destroy()
+    },
+  }
+}

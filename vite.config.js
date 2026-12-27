@@ -1,0 +1,63 @@
+import { readFileSync } from 'node:fs'
+import { defineConfig } from 'vite'
+import { zipSync } from 'three/addons/libs/fflate.module.js'
+const sources = [
+  'index.html',
+  'style.css',
+  'package.json',
+  'package-lock.json',
+  'main.js',
+  'ui.js',
+  'plan.js',
+  'geometry.js',
+  'studio.js',
+  'scene.js',
+  'space.js',
+  'model.js',
+  'vite.config.js',
+  '.gitignore',
+  'README.md',
+  'THIRD_PARTY.txt',
+  'tests/layout.test.mjs',
+]
+function bundle() {
+  return zipSync(
+    Object.fromEntries(
+      sources.map((file) => ['roomdraft/' + file, readFileSync(file)]),
+    ),
+  )
+}
+export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three/build/')) return 'three'
+        },
+      },
+    },
+  },
+  plugins: [
+    {
+      name: 'source-download',
+      configureServer(server) {
+        server.middlewares.use('/roomdraft-source.zip', (req, res) => {
+          res.setHeader('Content-Type', 'application/zip')
+          res.end(Buffer.from(bundle()))
+        })
+      },
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'roomdraft-source.zip',
+          source: bundle(),
+        })
+        this.emitFile({
+          type: 'asset',
+          fileName: 'THIRD_PARTY.txt',
+          source: readFileSync('THIRD_PARTY.txt'),
+        })
+      },
+    },
+  ],
+})
