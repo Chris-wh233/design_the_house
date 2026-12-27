@@ -131,3 +131,10 @@ test('空白工坊与边桌的相机距离均为有效正数', () => {
     assert.ok(v.toArray().every(Number.isFinite))
   }
 })
+import { entryYaw } from '../space.js'
+test('漫游初始朝向能看见客餐厅远端', () => {
+  const room = roomsFor(sample())[0],
+    [x, z] = room.center,
+    yaw = entryYaw(room, x, z)
+  assert.ok(inRoom(room, [x - 4800 * Math.sin(yaw), z - 4800 * Math.cos(yaw)]))
+})

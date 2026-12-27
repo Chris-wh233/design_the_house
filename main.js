@@ -33,9 +33,19 @@ let d,
   mode = 'plan',
   saved = true
 try {
-  d = read(JSON.parse(localStorage.getItem(key)))
+  const raw = localStorage.getItem(key)
+  d = raw ? read(JSON.parse(raw)) : sample()
 } catch {
   d = sample()
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw) {
+      localStorage.setItem(key + '.recovery.' + Date.now(), raw)
+      toast('上次记录无法载入，已保留恢复副本')
+    }
+  } catch {
+    saved = false
+  }
 }
 const app = {
   get d() {
@@ -64,6 +74,8 @@ function read(v) {
     v &&
       typeof v.name === 'string' &&
       v.walls.length <= 800 &&
+      Number.isFinite(v.height) &&
+      Number.isFinite(v.thick) &&
       v.height >= 2200 &&
       v.height <= 8000 &&
       v.thick >= 50 &&
@@ -79,6 +91,8 @@ function read(v) {
     w.holes.forEach((h) =>
       ensure(
         ['window', 'door'].includes(h.type) &&
+          Number.isFinite(h.x) &&
+          Number.isFinite(h.w) &&
           fits(w, h) &&
           /^[a-z0-9]+$/.test(h.id),
       ),
@@ -252,6 +266,7 @@ function action(a) {
     n.draft = d.draft
     dl.close()
     replace(n)
+    if (a === 'empty') view.action('box')
     return
   }
   if (dl.open) dl.close()
@@ -340,6 +355,7 @@ document.addEventListener('change', (e) => {
     e.target.type === 'number'
       ? clamp(Math.round(+e.target.value), +e.target.min, +e.target.max)
       : e.target.value.trim()
+  if (e.target.type === 'number' && !$('dialog').open) e.target.value = v
   if (k === 'title' && v) commit(() => (d.name = v))
   else if (!$('dialog').open) view.input(k, v)
 })

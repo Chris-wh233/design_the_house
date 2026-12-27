@@ -145,6 +145,27 @@ export function canWalk(d, rs, x, z, boxes) {
       z < b.max.z + 160,
   )
 }
+// Start facing the clearest part of the room. Score a field of view,
+// so a narrow opening cannot win just because one ray travels far.
+export function entryYaw(r, x, z) {
+  const step = Math.PI / 24
+  const free = Array.from({ length: 48 }, (_, i) => {
+    const dx = -Math.sin(i * step),
+      dz = -Math.cos(i * step)
+    let depth = 120
+    while (depth < 20000 && inRoom(r, [x + dx * depth, z + dz * depth]))
+      depth += 120
+    return depth
+  })
+  const scores = free.map(
+    (n, i) =>
+      n * 2 +
+      free[(i + 2) % 48] +
+      free[(i + 46) % 48] +
+      0.6 * (free[(i + 4) % 48] + free[(i + 44) % 48]),
+  )
+  return scores.indexOf(Math.max(...scores)) * step
+}
 export function space(app, arg) {
   const s = scene()
   if (!s) return unavailable(app)
@@ -245,8 +266,8 @@ export function space(app, arg) {
         }
     }
     cam.position.set(x, 1580, z)
-    yaw = 0
-    pitch = -0.15
+    yaw = entryYaw(r, x, z)
+    pitch = -0.17
     look()
   }
   function look() {
