@@ -907,3 +907,18 @@ dialog::backdrop {
     width: min(220px, 65%);
   }
 }
+.snap-ring {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 19px;
+  height: 19px;
+  border: 2px solid #00c86e;
+  border-radius: 50%;
+  color: #046339;
+  text-indent: 22px;
+  font: 600 12px/15px sans-serif;
+  text-shadow: 0 0 3px white, 0 0 4px white;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}

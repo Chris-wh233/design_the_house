@@ -1,3 +1,5 @@
+import { candidatesAt } from './studio/snap.js'
+import { confirmVertex } from './studio/topology.js'
 import * as T from 'three'
 import { scene, unavailable, dispose } from './scene'
 import { SpatialAnchor, cameraDirection, planePoint } from './studio/anchor.js'
@@ -53,7 +55,6 @@ export function studio(app, edit) {
     snap = true,
     model,
     guide,
-    marker,
     quick,
     mouse,
     validClick = false
@@ -74,24 +75,86 @@ export function studio(app, edit) {
     'beforeend',
     '<div class="axis"><b style="color:#b05632">X</b>　<b style="color:#517936">Y 高度</b>　<b style="color:#3969ae">Z</b>　·　mm</div>',
   )
-  const dot = (color, size) => {
-    let g = new T.BufferGeometry().setFromPoints([new T.Vector3()])
-    let item = new T.Points(
-      g,
-      new T.PointsMaterial({
-        size,
-        color,
-        depthTest: false,
-        sizeAttenuation: false,
-        transparent: true,
-      }),
-    )
-    item.renderOrder = 5
-    world.add(item)
-    return item
+  const ring = document.createElement('span')
+  ring.className = 'snap-ring'
+  ring.hidden = true
+  $('#stage').append(ring)
+  const highlight = new T.LineSegments(
+    new T.BufferGeometry(),
+    new T.LineBasicMaterial({
+      color: 0x00bc62,
+      depthTest: false,
+      transparent: true,
+    }),
+  )
+  const buffer = new T.BufferAttribute(new Float32Array(12), 3)
+  highlight.geometry.setAttribute('position', buffer)
+  highlight.frustumCulled = false
+  highlight.renderOrder = 6
+  highlight.visible = false
+  world.add(highlight)
+  let pointer = null,
+    hits = [],
+    index = 0
+  function clearHover() {
+    pointer = null
+    hits = []
+    index = 0
+    ring.hidden = true
+    highlight.visible = false
   }
-  marker = dot('#00876d', 11)
-  marker.visible = false
+  function showHit() {
+    const hit = hits[index]
+    ring.hidden = !hit
+    highlight.visible = !!hit?.edges.length
+    if (!hit) return
+    const q = hit.position.clone().project(cam)
+    ring.style.left = ((1 + q.x) * canvas.clientWidth) / 2 + 'px'
+    ring.style.top = ((1 - q.y) * canvas.clientHeight) / 2 + 'px'
+    ring.textContent =
+      ['端点', '交点', '中点', '线段'][hit.rank] +
+      (hits.length > 1 ? ' ' + (index + 1) + '/' + hits.length : '')
+    if (highlight.visible) {
+      const pts = hit.edges.flatMap((k) =>
+        m().edges[k].map((j) => V(m().points[j])),
+      )
+      pts.forEach((p, i) => buffer.setXYZ(i, p.x, p.y, p.z))
+      buffer.needsUpdate = true
+      highlight.geometry.setDrawRange(0, pts.length)
+    }
+  }
+  function hover(e, disabled = e.altKey) {
+    if (pointer?.clientX !== e.clientX || pointer?.clientY !== e.clientY)
+      index = 0
+    pointer = e
+    const b = canvas.getBoundingClientRect()
+    hits =
+      snap && !disabled
+        ? candidatesAt(
+            m(),
+            cam,
+            b.width,
+            b.height,
+            e.clientX - b.left,
+            e.clientY - b.top,
+          )
+        : []
+    if (hits.length > 1) {
+      const ray = new T.Raycaster()
+      const meshes = model.children.filter((o) => o.isMesh)
+      for (const hit of hits) {
+        ray.setFromCamera(hit.position.clone().project(cam), cam)
+        ray.far = ray.ray.origin.distanceTo(hit.position) - 0.001
+        hit.hidden = ray.intersectObjects(meshes, false).length > 0
+      }
+      hits.sort(
+        (a, b) => a.rank - b.rank || Number(a.hidden) - Number(b.hidden),
+      )
+    }
+    if (index >= hits.length) index = 0
+    showHit()
+    return hits[index]
+  }
   const cursor = new SpatialAnchor(),
     gesture = new ConfirmGesture()
   canvas.tabIndex = 0
@@ -106,6 +169,7 @@ export function studio(app, edit) {
   }
   const motion = new AnchorMotion((keys, shift, seconds) => {
     gesture.cancel()
+    clearHover()
     const delta = cameraDirection(cam, keys, shift).multiplyScalar(
       seconds === null ? cursor.step : seconds * cursor.speed,
     )
@@ -136,12 +200,14 @@ export function studio(app, edit) {
     },
   })
   const stopInput = () => {
+    clearHover()
     motion.clear()
     gesture.cancel()
     mouse = null
     validClick = false
   }
   const releaseInput = (e) => {
+    if (e.key === 'Alt' && pointer) hover(pointer, false)
     const k = movementKey(e)
     if (k) motion.up(k, e.shiftKey, performance.now())
     else if (e.key === 'Shift') motion.setShift(e.shiftKey, performance.now())
@@ -156,7 +222,10 @@ export function studio(app, edit) {
   document.addEventListener('focusin', focusChanged)
   document.addEventListener('visibilitychange', visibilityChanged)
   window.addEventListener('blur', stopInput)
-  ctrl.addEventListener('change', () => gesture.cancel())
+  ctrl.addEventListener('change', () => {
+    gesture.cancel()
+    clearHover()
+  })
   s.frame = () => {
     if (
       document.hidden ||
@@ -191,6 +260,7 @@ export function studio(app, edit) {
     fit()
   }
   function redraw() {
+    clearHover()
     if (model) dispose(model)
     model = modelGroup(m(), true, selected)
     world.add(model)
@@ -235,6 +305,7 @@ export function studio(app, edit) {
     $('#tools').innerHTML = rail(
       [
         ['pick', 'MousePointer2', '选择'],
+        ['endpoint', 'PlusCircle', '端点'],
         ['line3', 'PenLine', '直线'],
         ['curve', 'Spline', '曲线'],
         ['paint', 'PaintBucket', '上色'],
@@ -245,28 +316,30 @@ export function studio(app, edit) {
       mode,
     )
     $('#top').innerHTML = controls(
-      `<div class="float end">${B('snap', 'Magnet', '', snap ? 'on' : '', '吸附顶点')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
+      `<div class="float end">${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
     )
     $('#foot').innerHTML = bottom()
     let hh =
-      mode === 'pick'
-        ? '选择顶点或面'
-        : mode === 'paint'
-          ? '单击选面 · Enter / 双击上色'
-          : mode === 'curve'
-            ? control
-              ? '定位终点 · Enter / 双击确认'
+      mode === 'endpoint'
+        ? '定位端点 · Enter / 双击确认'
+        : mode === 'pick'
+          ? '选择顶点或面'
+          : mode === 'paint'
+            ? '单击选面 · Enter / 双击上色'
+            : mode === 'curve'
+              ? control
+                ? '定位终点 · Enter / 双击确认'
+                : start
+                  ? '定位控制点 · Enter / 双击确认'
+                  : '定位起点 · Enter / 双击确认'
               : start
-                ? '定位控制点 · Enter / 双击确认'
-                : '定位起点 · Enter / 双击确认'
-            : start
-              ? '定位续画 · Enter / 双击确认 · Esc 收笔'
-              : '单击定位 · Enter / 双击落笔'
+                ? '定位续画 · Enter / 双击确认 · Esc 收笔'
+                : '单击定位 · Enter / 双击落笔'
     $('#hint').innerHTML = `<div class="float">${hh} · 右键旋转</div>`
     let draft = m(),
       n = options[choice]?.length,
       f = draft.faces[selected]
-    let html = `<h2>家具工坊<small>${draft.edges.length} 边 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
+    let html = `<h2>家具工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
     if (n)
       html += `<div class="tip" style="margin-top:16px">闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
     if (vertex !== null) {
@@ -291,7 +364,7 @@ export function studio(app, edit) {
       section('表面颜色', `<small>${col.toUpperCase()}</small>`) +
       swatches(colors, col) +
       `<input data-key="tint" type="color" aria-label="自定义颜色" value="${col}" style="margin-top:8px;height:29px">`
-    if (['curve', 'line3'].includes(mode))
+    if (['curve', 'line3', 'endpoint'].includes(mode))
       html +=
         section('绘制平面') +
         `<select data-key="plane" aria-label="绘制平面">${[
@@ -311,7 +384,7 @@ export function studio(app, edit) {
               B('loop', 'Pentagon', '闭合', 'line'),
             )
           : '') +
-        `<p>${mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。吸附起点后可填面。</p>`
+        `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`
     html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !draft.faces.length)}</div>`
     panel(
       html,
@@ -326,28 +399,9 @@ export function studio(app, edit) {
     )
     app.history()
   }
-  function near(e) {
-    let b = canvas.getBoundingClientRect(),
-      max = 13,
-      best = null
-    cam.updateMatrixWorld()
-    m().points.forEach((p, i) => {
-      let v = V(p).project(cam)
-      if (Math.abs(v.z) > 1) return
-      let d = Math.hypot(
-        ((v.x + 1) * b.width) / 2 + b.left - e.clientX,
-        ((1 - v.y) * b.height) / 2 + b.top - e.clientY,
-      )
-      if (d < max) {
-        best = i
-        max = d
-      }
-    })
-    return best
-  }
   function location(e) {
-    const j = snap && !e.altKey ? near(e) : null
-    if (j !== null) return { position: V(m().points[j]), snapTarget: j }
+    const hit = hover(e)
+    if (hit) return { position: hit.position, snapTarget: hit }
     const p = planePoint(cam, ctrl.target, s.ndc(e), plane, cursor.position)
     return p ? { position: p, snapTarget: null } : null
   }
@@ -391,6 +445,11 @@ export function studio(app, edit) {
   function draw(p, closing = false) {
     if (!p) return toast('请旋转视角后再落笔')
     if (!start) {
+      if (m().edges.length) {
+        const edges = m().edges
+        app.commit(() => confirmVertex(m(), p, true))
+        if (m().edges !== edges) redraw()
+      }
       origin = start = p.clone()
       preview()
       menu()
@@ -405,9 +464,10 @@ export function studio(app, edit) {
     }
     let ps = linePts(p)
     app.commit(() => {
-      let a = point(m(), ps[0].toArray())
+      let a = confirmVertex(m(), ps[0])
+      const end = confirmVertex(m(), ps.at(-1))
       for (let q of ps.slice(1)) {
-        let b = point(m(), q.toArray())
+        let b = q === ps.at(-1) ? end : point(m(), q.toArray())
         edge(m(), a, b)
         a = b
       }
@@ -422,7 +482,11 @@ export function studio(app, edit) {
   function confirm() {
     gesture.cancel()
     motion.clear()
-    if (drawing()) {
+    if (mode === 'endpoint') {
+      const p = initial()
+      app.commit(() => confirmVertex(m(), p))
+      redraw()
+    } else if (drawing()) {
       const p = initial()
       draw(p)
     } else if (mode === 'paint' && selected !== null && m().faces[selected]) {
@@ -435,15 +499,30 @@ export function studio(app, edit) {
     const target = location(e)
     if (!target || !cursor.locate(target.position, target.snapTarget))
       return false
-    if (!drawing()) {
-      const j = mode === 'pick' ? near(e) : null
+    if (mode === 'pick' || mode === 'paint') {
+      let j = null
+      if (mode === 'pick') {
+        if (target.snapTarget?.rank === 0) j = target.snapTarget.id
+        else if (!snap || e.altKey) {
+          const b = canvas.getBoundingClientRect()
+          j =
+            candidatesAt(
+              { points: m().points, edges: [] },
+              cam,
+              b.width,
+              b.height,
+              e.clientX - b.left,
+              e.clientY - b.top,
+            )[0]?.id ?? null
+        }
+      }
       const hit = cast(e).intersectObjects(
         model.children.filter((o) => o.isMesh),
         false,
       )[0]
       selected = j === null && hit ? hit.object.userData.face : null
       vertex = j
-      if (j !== null && snap && !e.altKey) cursor.locate(V(m().points[j]), j)
+
       redraw()
     }
     changed()
@@ -464,12 +543,10 @@ export function studio(app, edit) {
     if (e.buttons) {
       if (mouse && Math.hypot(mouse[0] - e.clientX, mouse[1] - e.clientY) > 5)
         mouse = null
-      marker.visible = false
+      clearHover()
       return
     }
-    const j = snap && !e.altKey ? near(e) : null
-    marker.visible = j !== null
-    if (j !== null) marker.position.copy(V(m().points[j]))
+    hover(e)
   })
   canvas.addEventListener('pointerup', (e) => {
     validClick =
@@ -482,12 +559,11 @@ export function studio(app, edit) {
   canvas.addEventListener('click', (e) => {
     if (e.button !== 0 || !validClick) return
     validClick = false
-    marker.visible = false
     gesture.click(e.clientX, e.clientY, e.detail, () => position(e), confirm)
   })
   canvas.addEventListener('pointercancel', stopInput)
   canvas.addEventListener('pointerleave', () => {
-    marker.visible = false
+    clearHover()
     gesture.cancel()
     mouse = null
     validClick = false
@@ -504,7 +580,11 @@ export function studio(app, edit) {
           .map((e) => e.map(adjust))
         m().faces = m()
           .faces.filter((f) => !f.ids.includes(vertex))
-          .map((f) => ({ ...f, ids: f.ids.map(adjust) }))
+          .map((f) => ({
+            ...f,
+            ids: f.ids.map(adjust),
+            ...(f.corners ? { corners: f.corners.map(adjust) } : {}),
+          }))
       } else m().faces.splice(selected, 1)
     })
     vertex = selected = null
@@ -657,6 +737,18 @@ export function studio(app, edit) {
     reset,
     input,
     key(e) {
+      if (e.key === 'Alt' && pointer) hover(pointer, true)
+      if (
+        e.key === 'Tab' &&
+        hits.length > 1 &&
+        (e.target === canvas || e.target === document.body)
+      ) {
+        e.preventDefault()
+        gesture.cancel()
+        index = (index + (e.shiftKey ? -1 : 1) + hits.length) % hits.length
+        showHit()
+        return
+      }
       if (
         e.ctrlKey ||
         e.metaKey ||

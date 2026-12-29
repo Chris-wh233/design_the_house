@@ -63,7 +63,8 @@ export function candidates(m) {
   }
   return [...result.values()].sort((a, b) => a.length - b.length)
 }
-export function triangles(m, { ids, method = 0 }) {
+export function triangles(m, { ids, corners, method = 0 }) {
+  ids = corners ?? ids
   let ps = ids.map((i) => V(m.points[i])),
     n = new T.Vector3()
   for (let i = 0; i < ps.length; i++)
