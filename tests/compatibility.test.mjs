@@ -2,7 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3, PerspectiveCamera } from 'three'
 import { sample, blank } from '../geometry.js'
-import { key, read, loadProject } from '../project.js'
+import {
+  key,
+  read,
+  loadProject,
+  fitsBackup,
+  projectLimit,
+  recoveryLimit,
+} from '../project.js'
 import { triangles, modelGroup, contours, table } from '../model.js'
 import { curveIndex, candidatesAt } from '../studio/snap.js'
 import { Stroke } from '../studio/brushes/freehand.js'
@@ -169,4 +176,22 @@ test('摆放比例随副本保存，兼容旧副本并拒绝无效比例', () =>
     d.items[1].scale = scale
     assert.throws(() => read(d))
   }
+})
+
+test('备份上限按 UTF-8 字节计算，兼容旧版 12 MB 以上项目', () => {
+  assert.ok(fitsBackup('x'.repeat(12_500_000)))
+  assert.ok(fitsBackup('家'.repeat(Math.floor(projectLimit / 3))))
+  assert.equal(fitsBackup('家'.repeat(Math.ceil(projectLimit / 3))), false)
+  assert.equal(fitsBackup('x'.repeat(projectLimit + 1)), false)
+})
+
+test('允许打开超出绘制上限的旧户型，拒绝超过恢复上限的文件', () => {
+  const d = legacy()
+  while (d.walls.length < recoveryLimit) {
+    const i = d.walls.length
+    d.walls.push({ id: 'w' + i, a: [i, 0], b: [i, 500], holes: [] })
+  }
+  assert.equal(read(d).walls.length, recoveryLimit)
+  d.walls.push({ id: 'extra', a: [1, 0], b: [2, 0], holes: [] })
+  assert.throws(() => read(d))
 })

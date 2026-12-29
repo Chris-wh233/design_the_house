@@ -1,3 +1,4 @@
+import { wallLimit } from './project.js'
 import {
   uid,
   clamp,
@@ -406,6 +407,13 @@ export function plan(app) {
     if (!valid(list)) return toast('墙体太短或洞口重叠，请调整尺寸')
     app.commit(() => (doc().walls = list), true)
   }
+  function addWalls(ws) {
+    if (doc().walls.length + ws.length > wallLimit) {
+      toast('最多 800 面墙，本次绘制未添加，请先删减墙体')
+      return false
+    }
+    return app.commit(() => doc().walls.push(...ws), true)
+  }
   function down(e) {
     stage.setPointerCapture(e.pointerId)
     let xy = local(e),
@@ -429,7 +437,7 @@ export function plan(app) {
           )
         )
           toast('这段墙已存在')
-        else app.commit(() => doc().walls.push(w), true)
+        else if (!addWalls([w])) return
       }
       start = q
       cursor = q
@@ -533,8 +541,7 @@ export function plan(app) {
               (u) => nearest(u, w.a).d < 0.01 && nearest(u, w.b).d < 0.01,
             ),
         )
-        app.commit(() => doc().walls.push(...ws), true)
-        mode = 'select'
+        if (addWalls(ws)) mode = 'select'
       } else toast('按住左键拖出房间，再松开')
       start = cursor = null
       redraw()

@@ -37,6 +37,7 @@ const sources = [
   'studio/topology.js',
   'tests/topology.test.mjs',
   'tests/studio_browser.py',
+  'tests/safety_browser.py',
   'studio/input.js',
   'studio/overlay.js',
   'tests/anchor.test.mjs',

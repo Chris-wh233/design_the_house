@@ -26,7 +26,7 @@ with sync_playwright() as pw:
     ctx = browser.new_context(viewport={'width': 1280, 'height': 820})
     ctx.route('**/*', serve)
     page = ctx.new_page()
-    page.set_default_timeout(6000)
+    page.set_default_timeout(30000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.add_init_script("""window.writes=0

@@ -61,7 +61,8 @@ export function studio(app, edit) {
   let s = scene(true)
   if (!s) return unavailable(app)
   let { canvas, world, cam, ctrl, cast } = s
-  const stroke = new Stroke(),
+  let paused = null,
+    stroke = new Stroke(),
     displayStroke = strokeOverlay(world)
   let dragging = false
   let axis = null,
@@ -1386,14 +1387,24 @@ export function studio(app, edit) {
           return toast('请先创建有效表面')
         let copy = structuredClone(m())
         copy.id = uid()
-        app.commit(() => app.d.assets.push(copy))
+        if (!app.commit(() => app.d.assets.push(copy))) return
         toast('作品已入库，点击「摆放」添加到房间')
         app.go('space', 'store')
         return
       }
       default:
         rewind.stop()
-        stroke.clear()
+        if (k === 'end') stroke.clear()
+        else if (k !== 'freehand' && stroke.active) {
+          paused = stroke
+          stroke = new Stroke()
+          toast('已保留未完成的轨迹，切回自由画笔可续画')
+        } else if (k === 'freehand' && paused) {
+          stroke = paused
+          paused = null
+          cursor.locate(stroke.pending ?? stroke.tip)
+          overlay.updateFields()
+        }
         dragging = false
         updateStroke()
         if (k !== 'end') mode = k
@@ -1454,6 +1465,15 @@ export function studio(app, edit) {
     action,
     reset,
     input,
+    get unfinished() {
+      return !!paused || stroke.active
+    },
+    resolveStroke(finish) {
+      if (paused) action('freehand')
+      if (finish) confirmStroke()
+      else action('end')
+      return !stroke.active
+    },
     get inFlight() {
       return !!flight
     },

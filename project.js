@@ -2,7 +2,15 @@ import { fits, length, roomsFor, sample } from './geometry.js'
 import { validCurves } from './studio/curves.js'
 
 export const key = 'roomdraft.v1'
-export const projectLimit = 12000000
+export const projectLimit = 64_000_000
+export const wallLimit = 800
+export const recoveryLimit = 1000
+export function fitsBackup(raw) {
+  return (
+    raw.length <= projectLimit &&
+    (raw.length <= projectLimit / 3 || new Blob([raw]).size <= projectLimit)
+  )
+}
 
 // Never serialize the fallback over a failed read. Keep the exact input for
 // recovery, including whitespace, and avoid rewriting old projects on load.
@@ -46,7 +54,7 @@ export function read(v) {
   ensure(
     v &&
       typeof v.name === 'string' &&
-      v.walls.length <= 800 &&
+      v.walls.length <= recoveryLimit &&
       Number.isFinite(v.height) &&
       Number.isFinite(v.thick) &&
       v.height >= 2200 &&

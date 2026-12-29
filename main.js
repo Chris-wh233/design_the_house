@@ -1,5 +1,12 @@
 import { validCurves } from './studio/curves.js'
-import { loadProject, key, read, projectLimit } from './project.js'
+import {
+  loadProject,
+  key,
+  read,
+  projectLimit,
+  wallLimit,
+  fitsBackup,
+} from './project.js'
 import './style.css'
 import { sample, base, roomsFor, rectangle, clamp } from './geometry'
 import {
@@ -26,9 +33,21 @@ let d,
   mode = 'plan',
   locked = false,
   saved = true
+let baseline = null,
+  conflict = false
+function suspend() {
+  if (locked || conflict) return
+  conflict = true
+  saved = false
+  head()
+  toast('其他页面正在编辑或已更改项目。本页不会覆盖它，请导出副本后再刷新。')
+}
 function initialize() {
   const state = loadProject({
-    getItem: (k) => localStorage.getItem(k),
+    getItem: (k) =>
+      k === key
+        ? (baseline = localStorage.getItem(k))
+        : localStorage.getItem(k),
     setItem: (k, v) => localStorage.setItem(k, v),
   })
   d = state.data
@@ -41,6 +60,10 @@ function initialize() {
         ? '已保留原记录和恢复副本，自动保存暂停'
         : '无法读取或备份原记录，自动保存暂停',
     )
+  if (d.walls.length > wallLimit) {
+    saved = false
+    toast('已恢复超限户型。请先导出备份，再删减至 800 面墙以内以恢复自动保存。')
+  }
   if (state.fresh) save()
 }
 const app = {
@@ -58,9 +81,16 @@ const app = {
   confirm,
 }
 function save() {
-  if (locked) return head()
+  if (locked || conflict) return head()
+  if (d.walls.length > wallLimit) {
+    saved = false
+    return head()
+  }
   try {
-    localStorage.setItem(key, JSON.stringify(d))
+    if (localStorage.getItem(key) !== baseline) return suspend()
+    const raw = JSON.stringify(d)
+    localStorage.setItem(key, raw)
+    baseline = raw
     saved = true
   } catch {
     saved = false
@@ -93,9 +123,24 @@ function commit(fn, struct = false) {
     toast('请检查图形和尺寸')
     return
   }
-  if (before !== JSON.stringify(d)) {
+  const after = JSON.stringify(d)
+  if (!fitsBackup(after)) {
+    d = JSON.parse(before)
+    rs = roomsFor(d)
+    toast('此次操作将超过 64 MB 备份上限，已取消。请先导出并精简项目。')
+    return false
+  }
+  if (before !== after) {
     undo.push({ before, mode })
-    if (undo.length > 70) undo.shift()
+    // Limit retained snapshots for large sweep projects.
+    let size = 0
+    for (let i = undo.length - 1; i >= 0; i--) {
+      size += undo[i].before.length
+      if (undo.length - i > 70 || size > 128_000_000) {
+        undo.splice(0, i + 1)
+        break
+      }
+    }
     redo.length = 0
     save()
   }
@@ -124,7 +169,7 @@ function restore(from, to) {
 }
 function head() {
   $('header').innerHTML =
-    `<div class="identity"><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#087968"/><path d="m7 12 11-6 11 6v12l-11 6L7 24zm0 0 11 6 11-6M18 18v12M12.5 9l11 6v6l-5.5 3" stroke="white" stroke-linejoin="round" stroke-width="2"/></svg>筑间</div><i></i><button data-go="file" class="filename"><span>${esc(d.name)}</span>${icon('ChevronDown', 15)}</button><small role="status" class="saved ${saved ? '' : 'warning'}">${saved ? icon('CheckCheck', 15) + '已保存' : locked ? '自动保存暂停' : '未保存 · 请导出'}</small></div><nav>${[
+    `<div class="identity"><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#087968"/><path d="m7 12 11-6 11 6v12l-11 6L7 24zm0 0 11 6 11-6M18 18v12M12.5 9l11 6v6l-5.5 3" stroke="white" stroke-linejoin="round" stroke-width="2"/></svg>筑间</div><i></i><button data-go="file" class="filename"><span>${esc(d.name)}</span>${icon('ChevronDown', 15)}</button><small role="status" class="saved ${saved ? '' : 'warning'}">${saved ? icon('CheckCheck', 15) + '已保存' : locked ? '自动保存暂停' : conflict ? '多页编辑 · 请另存' : d.walls.length > wallLimit ? '超出 800 面墙 · 暂停保存' : '未保存 · 请导出'}</small></div><nav>${[
       ['plan', 'LayoutDashboard', '户型绘制'],
       ['space', 'Box', '三维空间'],
       ['studio', 'PencilRuler', '家具工坊'],
@@ -164,11 +209,15 @@ function newDialog() {
   )
 }
 function replace(data) {
-  commit(() => {
-    d = data
-    rs = roomsFor(d)
-  })
+  if (
+    !commit(() => {
+      d = data
+      rs = roomsFor(d)
+    })
+  )
+    return false
   go('plan')
+  return true
 }
 function file() {
   modal(
@@ -186,10 +235,51 @@ function help() {
     <h3>04　自由绘制</h3><p>先确认起点，再拖动或按键续画。松开暂停，可旋转视角。单击预览虚线，Esc 先取消定位，再取消整条。U 沿原轨迹回撤，长按加速。Enter 或双击完成。Ctrl+Z 撤销已提交操作，Ctrl+Y 重做。</p>
     <h3>05　第一人称绘制</h3><p>自由画笔确认起点后即可进入。W/S 抬头低头，A/D 转向，Enter 前进，U 按当前步长或速度沿原轨迹回撤，转向不受影响。1/2/3 切换精度，灵敏度可调。X/Y/Z 切换小地图，点击后滚轮缩放，双击比例尺复位。右上角显示最近点坐标和相对锚点的差值，默认仅测已提交的点线。Esc 退出保留轨迹，Ctrl+Enter 完成。</p><p>按住 R 暂停并回头，B 标记不受平滑影响的关键点。在「辅助」中调节视场角、起点参考网格和渐变。方向可锁轴或限制在平面内。输入半径后按 Enter 前进，正值左弯、负值右弯，0 关闭。方向约束、恒定曲率和目标锁定互相替换。在「螺旋」中指定轴向、半径、螺距和圈数，追加后可回撤。「扫掠」按当前整笔生成独立网格并一并提交，也可在选择工具下选中已有曲线后扫掠。闭合路径自动接缝，开放路径默认封口。镜像按世界坐标面复制整笔，退出视角后仍有效，完成后可一次撤销。</p>
     <h3>06　精确导航与轨迹</h3><p>小地图橙色虚线预测前进方向，准星旁显示命中距离。F 锁定或解除目标，可选择准星附近的端点、中点、真实交点、空间最近点、本笔起点或指定坐标。锁定后长按 Enter 默认减速停靠，转向或回撤解除锁定。H 恢复水平，Shift+H 恢复初始方向，M 切换显示。L 输入毫米距离或四则算式，也能指定偏航和俯仰。偏航 0° 指向 −Z，90° 指向 +X。</p><p>K 添加检查点，Shift+K 移除，Shift+U 回到上一检查点，I 沿灰色轨迹恢复。续画会舍弃剩余恢复路径。统计按原始轨迹计算，本段从最近检查点开始。检查点和恢复记录只在当前笔内使用，不写入项目。</p>
-    <h3>07　保存与交付</h3><p>点线草稿随项目保存。有效填面可入库并摆放，可按百分比等比例缩放当前副本，R 旋转，单击室内地面落位。编辑仓库副本不会改变原摆放。GLB 仅含表面，单位为米。导出 .zj 保留完整项目，导入会替换当前设计。自动保存暂停时请先导出，保留原记录以便恢复。</p></div>`,
+    <h3>07　保存与交付</h3><p>切换画笔会保留当前未完成的自由曲线，切回自由画笔即可继续。刷新前请完成该笔。点线草稿随项目保存。有效填面可入库并摆放，可按百分比等比例缩放当前副本，R 旋转，单击室内地面落位。编辑仓库副本不会改变原摆放。GLB 仅含表面，单位为米。导出 .zj 保留完整项目，导入会替换当前设计。同一浏览器请只在一个标签页编辑。提示多页编辑时先导出副本，关闭其他页面后刷新。项目文件上限 64 MB，户型上限 800 面墙，旧项目最多可恢复 1000 面墙。超限时请先导出，再删减到 800 面以内。</p></div>`,
   )
 }
+let pendingAction
+function guardStroke(a) {
+  if (!view?.unfinished) return false
+  pendingAction = a
+  modal(
+    '当前自由曲线尚未完成',
+    `<p>这笔轨迹还没有写入项目。可以返回继续绘制，或明确放弃本笔后继续。</p><div class="actions">${B('close', null, '返回', 'line')}${B('discardStroke', null, '放弃本笔并继续', 'line danger')}${['plan', 'space', 'store', 'saveModel', 'export', 'glb'].includes(a) ? B('finishStroke', null, '完成并继续', 'primary') : ''}</div>`,
+  )
+  return true
+}
 function action(a) {
+  if (a === 'discardStroke' || a === 'finishStroke') {
+    $('dialog').close()
+    if (!view.resolveStroke(a === 'finishStroke')) return
+    return action(pendingAction)
+  }
+  if (
+    [
+      'undo',
+      'redo',
+      'plan',
+      'space',
+      'store',
+      'new',
+      'useDemo',
+      'load',
+      'newDraft',
+      'table',
+      'saveModel',
+      'export',
+      'glb',
+      'cube',
+      'cyl',
+      'sphere',
+      'triangle',
+      'quad',
+      'circle',
+    ].includes(a) &&
+    guardStroke(a)
+  )
+    return
+
   let dl = $('dialog')
   if (a === 'rect' || a === 'empty') {
     if (
@@ -207,7 +297,7 @@ function action(a) {
     n.assets = d.assets
     n.draft = d.draft
     dl.close()
-    replace(n)
+    if (!replace(n)) return
     if (a === 'empty') view.action('box')
     return
   }
@@ -267,10 +357,16 @@ $('#import').onchange = async (e) => {
   e.target.value = ''
   if (!f) return
   try {
-    if (f.size > projectLimit) throw Error()
+    if (f.size > projectLimit) return toast('文件超过 64 MB，请使用较小的备份')
+    const current = view,
+      snapshot = JSON.stringify(d)
     const n = read(JSON.parse(await f.text()))
     roomsFor(n)
-    replace(n)
+    if (current !== view || view?.unfinished || snapshot !== JSON.stringify(d))
+      return toast('编辑内容已变化，请重新选择文件')
+    if (!replace(n)) return
+    if (n.walls.length > wallLimit)
+      return toast('已打开超限项目，请删减至 800 面墙以内再保存')
     toast(
       locked
         ? '已载入，自动保存仍暂停，请导出 .zj'
@@ -279,7 +375,7 @@ $('#import').onchange = async (e) => {
           : '已载入但未保存，请导出 .zj',
     )
   } catch {
-    toast('文件格式不正确或超过 12 MB')
+    toast('项目格式或数据无效，请检查文件和墙体数量（恢复上限 1000 面）')
   }
 }
 document.addEventListener('click', (e) => {
@@ -332,3 +428,38 @@ document.addEventListener('keydown', (e) => {
 })
 initialize()
 go('plan')
+
+// A single writer owns this origin's project. Also compare the exact previous
+// bytes on each write, including browsers without Web Locks.
+window.addEventListener('storage', (e) => {
+  if (e.key === key || e.key === null) {
+    try {
+      if (localStorage.getItem(key) !== baseline) suspend()
+    } catch {
+      suspend()
+    }
+  }
+})
+window.addEventListener('beforeunload', (e) => {
+  if (view?.unfinished || (!saved && undo.length)) {
+    e.preventDefault()
+    e.returnValue = true
+  }
+})
+if (navigator.locks) {
+  let release
+  const acquire = () =>
+    navigator.locks
+      .request(key, { ifAvailable: true }, (lock) => {
+        if (!lock) return suspend()
+        return new Promise((resolve) => {
+          release = resolve
+        })
+      })
+      .catch(() => suspend())
+  acquire()
+  window.addEventListener('pagehide', () => release?.())
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) acquire()
+  })
+}
