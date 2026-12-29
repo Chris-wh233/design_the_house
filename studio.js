@@ -73,6 +73,7 @@ export function studio(app, edit) {
     method = 0,
     options = [],
     snap = true,
+    inspect = false,
     model,
     geometryIndex,
     guide,
@@ -99,7 +100,49 @@ export function studio(app, edit) {
   const ring = document.createElement('span')
   ring.className = 'snap-ring'
   ring.hidden = true
-  $('#stage').append(ring)
+  const probe = document.createElement('div')
+  probe.className = 'point-probe'
+  probe.hidden = true
+  $('#stage').append(ring, probe)
+  let measured = null
+  function measure(hit) {
+    measured = hit
+    probe.hidden = !inspect || !hit || !pointer
+    if (probe.hidden) return
+    const xyz = hit.position.toArray()
+    const base = cursor.position?.toArray()
+    const fmt = (n) => (Math.round(n * 100) / 100).toFixed(2)
+    probe.innerHTML =
+      '<span>mm</span><span>坐标</span><span>相对锚点</span>' +
+      xyz
+        .map((n, i) => {
+          const delta = base ? fmt(n - base[i]) : '—'
+          return (
+            '<b>' +
+            'XYZ'[i] +
+            '</b><span>' +
+            fmt(n) +
+            '</span><strong>' +
+            (+delta > 0 ? '+' : '') +
+            delta +
+            '</strong>'
+          )
+        })
+        .join('')
+    const b = canvas.getBoundingClientRect()
+    const place = (x, size, limit) =>
+      Math.max(0, x + size + 20 <= limit ? x + 20 : x - size - 20) + 'px'
+    probe.style.left = place(
+      pointer.clientX - b.left,
+      probe.offsetWidth,
+      b.width,
+    )
+    probe.style.top = place(
+      pointer.clientY - b.top,
+      probe.offsetHeight,
+      b.height,
+    )
+  }
   const highlight = new T.LineSegments(
     new T.BufferGeometry(),
     new T.LineBasicMaterial({
@@ -121,6 +164,7 @@ export function studio(app, edit) {
     hits = [],
     index = 0
   function clearHover() {
+    measure(null)
     pointer = null
     hits = []
     index = 0
@@ -129,6 +173,14 @@ export function studio(app, edit) {
   }
   function showHit() {
     const hit = hits[index]
+    // Prefer the actual projected point over a nearby midpoint magnet.
+    const target =
+      hit?.rank === 2
+        ? (hits.find(
+            (h) => h.rank === 3 && h.id === hit.id && h.curve === hit.curve,
+          ) ?? hit)
+        : hit
+    measure(target)
     ring.hidden = !hit
     highlight.visible = !!hit?.edges.length || !!hit?.curve
     if (!hit) return
@@ -164,7 +216,7 @@ export function studio(app, edit) {
     pointer = e
     const b = canvas.getBoundingClientRect()
     hits =
-      snap && !disabled
+      (snap && !disabled) || inspect
         ? candidatesAt(
             stroke.active
               ? { ...m(), points: [...m().points, stroke.samples[0]] }
@@ -188,6 +240,14 @@ export function studio(app, edit) {
       hits.sort(
         (a, b) => a.rank - b.rank || Number(a.hidden) - Number(b.hidden),
       )
+    }
+    if (!snap || disabled) {
+      const nearest = hits.find((h) => h.rank === 0 || h.rank === 3)
+      hits = []
+      index = 0
+      showHit()
+      measure(nearest)
+      return
     }
     if (index >= hits.length) index = 0
     showHit()
@@ -272,11 +332,12 @@ export function studio(app, edit) {
       if (!p.equals(cursor.position)) cursor.locate(p)
     }
     preview()
+    measure(measured)
     overlay.updateFields()
   }
   const motion = new AnchorMotion((keys, shift, seconds) => {
     gesture.cancel()
-    clearHover()
+    if (!inspect) clearHover()
     const delta = cameraDirection(cam, keys, shift).multiplyScalar(
       seconds === null ? cursor.step : seconds * cursor.speed,
     )
@@ -463,7 +524,7 @@ export function studio(app, edit) {
       mode,
     )
     $('#top').innerHTML = controls(
-      `<div class="float end">${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
+      `<div class="float end">${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
     )
     $('#foot').innerHTML = bottom()
     let hh =
@@ -990,6 +1051,10 @@ export function studio(app, edit) {
         return
       case 'glb':
         return exportGlb()
+      case 'inspect':
+        inspect = !inspect
+        clearHover()
+        break
       case 'snap':
         snap = !snap
         break

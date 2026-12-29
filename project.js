@@ -107,6 +107,8 @@ export function read(v) {
       v.assets.some((a) => a.id === i.asset) &&
         coords(i.pos, 3) &&
         Number.isFinite(i.angle) &&
+        (i.scale === undefined ||
+          (Number.isFinite(i.scale) && i.scale >= 0.01 && i.scale <= 10)) &&
         /^[a-z0-9]+$/.test(i.id),
     ),
   )

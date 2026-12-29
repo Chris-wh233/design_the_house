@@ -216,9 +216,22 @@ with sync_playwright() as pw:
     click('saveModel')
     free_asset=data()['assets'][-1]
     click('place:'+free_asset['id'])
+    scale = page.locator('[data-key=scale]')
+    before_scale = state()
+    scale.fill('150')
+    scale.press('Enter')
+    assert state()==before_scale
     mouse.move(x,y)
     mouse.click(x,y)
     assert data()['items'][-1]['asset']==free_asset['id']
+    assert data()['items'][-1]['scale']==1.5
+    scale.fill('75')
+    scale.press('Enter')
+    assert data()['items'][-1]['scale']==.75 and data()['assets'][-1]==free_asset
+    kb.press('Control+z')
+    assert data()['items'][-1]['scale']==1.5
+    kb.press('Control+y')
+    assert data()['items'][-1]['scale']==.75
     with page.expect_download() as saved:
         click('export')
     free_project=data()
@@ -343,6 +356,20 @@ with sync_playwright() as pw:
     before = state()
     mouse.move(x,y)
     assert ring.inner_text().startswith('交点')
+    probe = page.locator('.point-probe')
+    assert probe.is_hidden()
+    click('inspect')
+    mouse.move(x,y)
+    assert probe.is_visible() and probe.locator('strong').all_text_contents()==['—']*3
+    mouse.click(x,y)
+    assert probe.locator('strong').all_text_contents()==['0.00']*3
+    kb.press('d')
+    assert any(float(n)!=0 for n in probe.locator('strong').all_text_contents())
+    mouse.move(x+180,y+160)
+    assert probe.is_hidden() and state()==before
+    click('inspect')
+    mouse.move(x,y)
+    assert probe.is_hidden()
     kb.down('Alt')
     assert ring.is_hidden()
     kb.up('Alt')

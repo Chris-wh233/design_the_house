@@ -184,6 +184,7 @@ export function space(app, arg) {
     pitch = 0,
     mouse,
     angle = 0,
+    scale = 1,
     guide
   const d = () => app.d,
     asset = (id) => d().assets.find((a) => a.id === id),
@@ -198,6 +199,7 @@ export function space(app, arg) {
     for (let g of objs) dispose(g)
     objs = d().items.map((i) => {
       const g = centred(asset(i.asset))
+      g.scale.setScalar(i.scale ?? 1)
       g.position.set(...i.pos)
       g.rotation.y = (i.angle * Math.PI) / 180
       g.traverse((o) => (o.userData.item = i.id))
@@ -273,6 +275,8 @@ export function space(app, arg) {
   function look() {
     cam.rotation.set(pitch, yaw, 0, 'YXZ')
   }
+  const scaleField = (value = 1) =>
+    field('scale', '等比例缩放', value * 100, 1, 1000, 1, '%')
   function menu() {
     let v = item(),
       list = d().assets
@@ -294,9 +298,9 @@ export function space(app, arg) {
       `<div class="float">${held ? '移动预览 · 单击摆放 · R 旋转 · Esc 退出' : walk ? 'W A S D 行走 · 拖动观察 · Esc 退出' : '拖动旋转 · 右键平移 · 滚轮缩放'}</div>`
     let html = `<h2>${walk ? '室内漫游' : '三维空间'}<small>${app.rs.length} 个空间</small></h2><p>${walk ? '拖动鼠标环顾，使用 W A S D 行走。点击房间名快速到达。' : '已按户型生成空房。进入漫游查看天花板，也可打开仓库摆放自制家具。'}</p>${B(walk ? 'overview' : 'walk', walk ? 'Box' : 'Footprints', walk ? '返回总览' : '进入漫游', 'line wide')}${section('进入房间')}${rows(app.rs, 'visit')}<hr>${B('library', 'Warehouse', `我的仓库 · ${list.length} 件`, 'line wide')}`
     if (showStore)
-      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>家具仓库<small>${list.length} 件</small></h2>${held ? `<div class="tip">正在摆放 ${esc(held.name)}${pair(B('turn', 'RotateCw', '旋转', 'line'), B('cancel', 'X', '取消', 'line'))}</div>` : ''}${list.map((a) => `<div class="row"><b style="background:${a.faces[0]?.color || '#ccc'}">${icon('Box')}</b><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '', '', '编辑副本')}${B('place:' + a.id, null, '摆放', 'line')}</small></div>`).join('') || '<p>这里会收纳你亲手制作的家具。前往工坊绘制线框，或先试试可编辑边桌。</p>'}`
+      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>家具仓库<small>${list.length} 件</small></h2>${held ? `<div class="tip">正在摆放 ${esc(held.name)}${scaleField(scale)}${pair(B('turn', 'RotateCw', '旋转', 'line'), B('cancel', 'X', '取消', 'line'))}</div>` : ''}${list.map((a) => `<div class="row"><b style="background:${a.faces[0]?.color || '#ccc'}">${icon('Box')}</b><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '', '', '编辑副本')}${B('place:' + a.id, null, '摆放', 'line')}</small></div>`).join('') || '<p>这里会收纳你亲手制作的家具。前往工坊绘制线框，或先试试可编辑边桌。</p>'}`
     if (v)
-      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
+      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${scaleField(held ? scale : v.scale)}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
     panel(html, B('studio', 'PencilRuler', '制作家具', 'primary wide'))
     app.history()
   }
@@ -310,7 +314,9 @@ export function space(app, arg) {
     if (preview) dispose(preview)
     held = a
     angle = moving ? item().angle : 0
+    scale = moving ? (item().scale ?? 1) : 1
     preview = centred(a)
+    preview.scale.setScalar(scale)
     preview.traverse((o) => {
       if (o.material) {
         o.material.transparent = true
@@ -369,6 +375,15 @@ export function space(app, arg) {
   }
   function input(k, n) {
     let v = item()
+    if (k === 'scale') {
+      if (held) {
+        scale = n / 100
+        preview.scale.setScalar(scale)
+      } else if (v && (v.scale ?? 1) !== n / 100) {
+        update(() => (v.scale = n / 100))
+      }
+      return
+    }
     if (!v) return
     let pos = [...v.pos]
     if (k !== 'angle') pos['xyz'.indexOf(k)] = n
@@ -415,6 +430,7 @@ export function space(app, arg) {
         v = {
           id,
           asset: held.id,
+          scale,
           angle,
           pos: [Math.round(p.x), item()?.pos[1] || 0, Math.round(p.z)],
         },

@@ -158,3 +158,15 @@ test('圆弧和弦闭合填面后候选消失，读回时边界和材质保留',
     'bb8844',
   )
 })
+
+test('摆放比例随副本保存，兼容旧副本并拒绝无效比例', () => {
+  const d = legacy()
+  d.items.push({ ...d.items[0], id: 'second', scale: 1.5 })
+  const loaded = read(JSON.parse(JSON.stringify(d)))
+  assert.deepEqual(loaded.items, d.items)
+  assert.deepEqual(loaded.assets, d.assets)
+  for (const scale of [0, -1, null, '2', Infinity, 11]) {
+    d.items[1].scale = scale
+    assert.throws(() => read(d))
+  }
+})
