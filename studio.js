@@ -1,5 +1,8 @@
 import * as T from 'three'
 import { scene, unavailable, dispose } from './scene'
+import { SpatialAnchor, cameraDirection, planePoint } from './studio/anchor.js'
+import { AnchorMotion, ConfirmGesture, movementKey } from './studio/input.js'
+import { anchorOverlay } from './studio/overlay.js'
 import { blank, uid, clamp } from './geometry'
 import {
   fitDraft,
@@ -38,7 +41,7 @@ export function studio(app, edit) {
   if (!s) return unavailable(app)
   let { canvas, world, cam, ctrl, cast } = s
   let mode = 'line3',
-    anchor = null,
+    start = null,
     control = null,
     col = colors[0],
     plane = 'view',
@@ -52,7 +55,8 @@ export function studio(app, edit) {
     guide,
     marker,
     quick,
-    mouse
+    mouse,
+    validClick = false
   const m = () => app.d.draft
   if (edit) {
     let copy = structuredClone(app.d.assets.find((a) => a.id === edit))
@@ -88,6 +92,83 @@ export function studio(app, edit) {
   }
   marker = dot('#00876d', 11)
   marker.visible = false
+  const cursor = new SpatialAnchor(),
+    gesture = new ConfirmGesture()
+  canvas.tabIndex = 0
+  canvas.setAttribute('aria-label', '家具工坊三维绘制画布')
+  const focusCanvas = () => canvas.focus({ preventScroll: true })
+  const drawing = () => ['line3', 'curve'].includes(mode)
+  const initial = () =>
+    cursor.undock(cam, ctrl.target, canvas.clientWidth, canvas.clientHeight)
+  const changed = () => {
+    preview()
+    overlay.updateFields()
+  }
+  const motion = new AnchorMotion((keys, shift, seconds) => {
+    gesture.cancel()
+    const delta = cameraDirection(cam, keys, shift).multiplyScalar(
+      seconds === null ? cursor.step : seconds * cursor.speed,
+    )
+    if (delta.lengthSq() && cursor.move(delta, initial())) changed()
+  })
+  const overlay = anchorOverlay({
+    stage: $('#stage'),
+    world,
+    cam,
+    canvas,
+    anchor: cursor,
+    onFocus: () => motion.clear(),
+    onCoordinate(i, value) {
+      gesture.cancel()
+      const p = initial()
+      p.setComponent(i, value)
+      if (cursor.locate(p)) changed()
+    },
+    onPrecision(i) {
+      gesture.cancel()
+      cursor.precision(i)
+      overlay.updateFields()
+    },
+    onConfigure(k, v) {
+      gesture.cancel()
+      cursor.configure(k, v)
+      overlay.updateFields()
+    },
+  })
+  const stopInput = () => {
+    motion.clear()
+    gesture.cancel()
+    mouse = null
+    validClick = false
+  }
+  const releaseInput = (e) => {
+    const k = movementKey(e)
+    if (k) motion.up(k, e.shiftKey, performance.now())
+    else if (e.key === 'Shift') motion.setShift(e.shiftKey, performance.now())
+  }
+  const focusChanged = (e) => {
+    if (e.target !== canvas) stopInput()
+  }
+  const visibilityChanged = () => {
+    if (document.hidden) stopInput()
+  }
+  document.addEventListener('keyup', releaseInput)
+  document.addEventListener('focusin', focusChanged)
+  document.addEventListener('visibilitychange', visibilityChanged)
+  window.addEventListener('blur', stopInput)
+  ctrl.addEventListener('change', () => gesture.cancel())
+  s.frame = () => {
+    if (
+      document.hidden ||
+      $('dialog').open ||
+      document.activeElement?.matches(
+        'input,textarea,select,[contenteditable=true]',
+      )
+    )
+      motion.clear()
+    else motion.tick(performance.now())
+    overlay.render(motion.active, model)
+  }
   function fit() {
     let { v, span } = fitDraft(m())
     ctrl.target.copy(v)
@@ -99,7 +180,11 @@ export function studio(app, edit) {
     ctrl.update()
   }
   function reset() {
-    anchor = control = vertex = selected = null
+    start = control = vertex = selected = null
+    origin = null
+    cursor.reset()
+    stopInput()
+    overlay.updateFields()
     method = choice = 0
     preview()
     redraw()
@@ -167,16 +252,16 @@ export function studio(app, edit) {
       mode === 'pick'
         ? '选择顶点或面'
         : mode === 'paint'
-          ? '点击模型表面上色'
+          ? '单击选面 · Enter / 双击上色'
           : mode === 'curve'
             ? control
-              ? '点击终点'
-              : anchor
-                ? '点击控制点'
-                : '点击起点'
-            : anchor
-              ? '点击续画 · Esc 收笔'
-              : '左键落笔'
+              ? '定位终点 · Enter / 双击确认'
+              : start
+                ? '定位控制点 · Enter / 双击确认'
+                : '定位起点 · Enter / 双击确认'
+            : start
+              ? '定位续画 · Enter / 双击确认 · Esc 收笔'
+              : '单击定位 · Enter / 双击落笔'
     $('#hint').innerHTML = `<div class="float">${hh} · 右键旋转</div>`
     let draft = m(),
       n = options[choice]?.length,
@@ -220,13 +305,13 @@ export function studio(app, edit) {
               `<option value="${k}" ${plane === k ? 'selected' : ''}>${n}</option>`,
           )
           .join('')}</select>` +
-        (anchor
+        (start
           ? pair(
               B('end', 'Check', '结束连线', 'line'),
               B('loop', 'Pentagon', '闭合', 'line'),
             )
           : '') +
-        `<p>${mode === 'curve' ? '依次点起点、控制点和终点。' : '左键逐点绘制。'}右键拖动旋转，下一笔从前一顶点所在的平面延伸。吸附起点后可填面。</p>`
+        `<p>${mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。吸附起点后可填面。</p>`
     html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !draft.faces.length)}</div>`
     panel(
       html,
@@ -245,6 +330,7 @@ export function studio(app, edit) {
     let b = canvas.getBoundingClientRect(),
       max = 13,
       best = null
+    cam.updateMatrixWorld()
     m().points.forEach((p, i) => {
       let v = V(p).project(cam)
       if (Math.abs(v.z) > 1) return
@@ -260,55 +346,60 @@ export function studio(app, edit) {
     return best
   }
   function location(e) {
-    let j = snap && !e.altKey ? near(e) : null
-    if (j !== null) return V(m().points[j])
-    let normal =
-      plane === 'view'
-        ? cam.getWorldDirection(new T.Vector3())
-        : V(plane === 'XZ' ? [0, 1, 0] : plane === 'XY' ? [0, 0, 1] : [1, 0, 0])
-    let base = anchor || (plane === 'view' ? ctrl.target : new T.Vector3())
-    let p = cast(e).ray.intersectPlane(
-      new T.Plane().setFromNormalAndCoplanarPoint(normal, base),
-      new T.Vector3(),
-    )
-    if (!p || p.length() > 65000) return null
-    return p
+    const j = snap && !e.altKey ? near(e) : null
+    if (j !== null) return { position: V(m().points[j]), snapTarget: j }
+    const p = planePoint(cam, ctrl.target, s.ndc(e), plane, cursor.position)
+    return p ? { position: p, snapTarget: null } : null
   }
   function linePts(p) {
     return control
-      ? new T.QuadraticBezierCurve3(anchor, control, p).getPoints(12)
-      : [anchor, p]
+      ? new T.QuadraticBezierCurve3(start, control, p).getPoints(12)
+      : [start, p]
   }
-  function preview(p) {
-    if (guide) dispose(guide)
-    guide = null
-    marker.visible = !!p
-    if (!p) return
-    marker.position.copy(p)
-    if (anchor) {
+  function preview() {
+    const p = cursor.position
+    if (!drawing() || !p || !start) {
+      if (guide) guide.visible = false
+      return
+    }
+    if (!guide) {
+      const geo = new T.BufferGeometry()
+      geo.setAttribute(
+        'position',
+        new T.BufferAttribute(new Float32Array(13 * 3), 3),
+      )
       guide = new T.Line(
-        new T.BufferGeometry().setFromPoints(linePts(p)),
+        geo,
         new T.LineBasicMaterial({
           color: 0x078776,
           transparent: true,
           depthTest: false,
         }),
       )
+      guide.frustumCulled = false
       guide.renderOrder = 3
       world.add(guide)
     }
+    const points = linePts(p),
+      attr = guide.geometry.attributes.position
+    points.forEach((q, i) => attr.setXYZ(i, q.x, q.y, q.z))
+    attr.needsUpdate = true
+    guide.geometry.setDrawRange(0, points.length)
+    guide.visible = true
   }
   let origin = null
   function draw(p, closing = false) {
     if (!p) return toast('请旋转视角后再落笔')
-    if (!anchor) {
-      origin = anchor = p
+    if (!start) {
+      origin = start = p.clone()
+      preview()
       menu()
       return
     }
-    if (same(anchor, p)) return
+    if (same(start, p)) return
     if (mode === 'curve' && !control && !closing) {
-      control = p
+      control = p.clone()
+      preview()
       menu()
       return
     }
@@ -321,47 +412,87 @@ export function studio(app, edit) {
         a = b
       }
     })
-    anchor = closing || same(origin, p) ? null : p
+    start = closing || same(origin, p) ? null : p.clone()
     control = null
     choice = method = 0
     preview()
     redraw()
     if (options.length && innerWidth <= 760) document.body.classList.add('open')
   }
-  canvas.addEventListener('pointerdown', (e) => {
-    if (!e.button) mouse = [e.clientX, e.clientY]
-  })
-  canvas.addEventListener('pointermove', (e) => {
-    if (e.buttons) return
-    if (['line3', 'curve'].includes(mode)) preview(location(e))
-  })
-  canvas.addEventListener('pointerup', (e) => {
-    if (
-      e.button ||
-      !mouse ||
-      Math.hypot(mouse[0] - e.clientX, mouse[1] - e.clientY) > 5
-    )
-      return
-    mouse = null
-    if (['line3', 'curve'].includes(mode)) draw(location(e))
-    else {
-      let j = mode === 'pick' ? near(e) : null
-      let hit = cast(e).intersectObjects(
+  function confirm() {
+    gesture.cancel()
+    motion.clear()
+    if (drawing()) {
+      const p = initial()
+      draw(p)
+    } else if (mode === 'paint' && selected !== null && m().faces[selected]) {
+      app.commit(() => (m().faces[selected].color = col))
+      redraw()
+    }
+    overlay.updateFields()
+  }
+  function position(e) {
+    const target = location(e)
+    if (!target || !cursor.locate(target.position, target.snapTarget))
+      return false
+    if (!drawing()) {
+      const j = mode === 'pick' ? near(e) : null
+      const hit = cast(e).intersectObjects(
         model.children.filter((o) => o.isMesh),
         false,
       )[0]
       selected = j === null && hit ? hit.object.userData.face : null
       vertex = j
-      if (vertex !== null) preview(V(m().points[j]))
-      else preview()
-      if (selected !== null && mode === 'paint')
-        app.commit(() => (m().faces[selected].color = col))
+      if (j !== null && snap && !e.altKey) cursor.locate(V(m().points[j]), j)
       redraw()
     }
+    changed()
+    return true
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) {
+      gesture.cancel()
+      return
+    }
+    focusCanvas()
+    motion.clear()
+    validClick = false
+    mouse = [e.clientX, e.clientY]
   })
+  canvas.addEventListener('pointermove', (e) => {
+    gesture.moved(e.clientX, e.clientY)
+    if (e.buttons) {
+      if (mouse && Math.hypot(mouse[0] - e.clientX, mouse[1] - e.clientY) > 5)
+        mouse = null
+      marker.visible = false
+      return
+    }
+    const j = snap && !e.altKey ? near(e) : null
+    marker.visible = j !== null
+    if (j !== null) marker.position.copy(V(m().points[j]))
+  })
+  canvas.addEventListener('pointerup', (e) => {
+    validClick =
+      e.button === 0 &&
+      !!mouse &&
+      Math.hypot(mouse[0] - e.clientX, mouse[1] - e.clientY) <= 5
+    if (!validClick) gesture.cancel()
+    mouse = null
+  })
+  canvas.addEventListener('click', (e) => {
+    if (e.button !== 0 || !validClick) return
+    validClick = false
+    marker.visible = false
+    gesture.click(e.clientX, e.clientY, e.detail, () => position(e), confirm)
+  })
+  canvas.addEventListener('pointercancel', stopInput)
   canvas.addEventListener('pointerleave', () => {
-    if (mode !== 'pick') preview()
+    marker.visible = false
+    gesture.cancel()
+    mouse = null
+    validClick = false
   })
+  canvas.addEventListener('wheel', () => gesture.cancel(), { passive: true })
   function remove() {
     if (vertex === null && selected === null) return
     app.commit(() => {
@@ -377,6 +508,7 @@ export function studio(app, edit) {
       } else m().faces.splice(selected, 1)
     })
     vertex = selected = null
+    if (cursor.position) cursor.locate(cursor.position)
     preview()
     redraw()
   }
@@ -407,9 +539,11 @@ export function studio(app, edit) {
       case 'in':
       case 'out':
         s.zoom(k === 'in' ? 0.8 : 1.25)
+        focusCanvas()
         return
       case 'fit':
         fit()
+        focusCanvas()
         return
       case 'glb':
         return exportGlb()
@@ -424,6 +558,7 @@ export function studio(app, edit) {
         app.commit(() => (app.d.draft = k === 'table' ? table() : blank()))
         mode = k === 'table' ? 'pick' : 'line3'
         reset()
+        focusCanvas()
         return
       case 'cube':
       case 'cyl':
@@ -444,6 +579,7 @@ export function studio(app, edit) {
         )
         mode = 'pick'
         reset()
+        focusCanvas()
         return
       }
       case 'color':
@@ -467,7 +603,11 @@ export function studio(app, edit) {
         toast('已生成表面')
         break
       case 'loop':
-        if (anchor && origin) draw(origin, true)
+        if (start && origin) {
+          cursor.locate(origin)
+          draw(origin, true)
+          overlay.updateFields()
+        }
         return
       case 'remove':
         return remove()
@@ -483,14 +623,21 @@ export function studio(app, edit) {
       }
       default:
         if (k !== 'end') mode = k
-        anchor = control = selected = vertex = null
+        start = control = selected = vertex = null
+        origin = null
+        gesture.cancel()
+        motion.clear()
         preview()
     }
     redraw()
+    focusCanvas()
   }
   function input(k, v) {
     if (k === 'name' && v) app.commit(() => (m().name = v))
-    if (k === 'plane') plane = v
+    if (k === 'plane') {
+      plane = v
+      gesture.cancel()
+    }
     if (k === 'tint') {
       col = v
       candidate()
@@ -498,20 +645,58 @@ export function studio(app, edit) {
     }
     if (/^p[0-2]$/.test(k) && vertex !== null) {
       app.commit(() => (m().points[vertex][+k[1]] = v))
-      preview(V(m().points[vertex]))
+      cursor.locate(V(m().points[vertex]), vertex)
+      changed()
       redraw()
     }
   }
   reset()
+  focusCanvas()
   return {
     action,
     reset,
     input,
     key(e) {
-      if (e.key === 'Escape') action('end')
+      if (
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.target?.matches(
+          'input,textarea,select,button,summary,a,[contenteditable=true]',
+        )
+      )
+        return
+      const k = movementKey(e)
+      if (k) {
+        e.preventDefault()
+        if (!e.repeat) motion.down(k, e.shiftKey, performance.now())
+        return
+      }
+      if (e.key === 'Shift') motion.setShift(e.shiftKey, performance.now())
+      if (e.repeat) return
+      if (['1', '2', '3'].includes(e.key)) {
+        e.preventDefault()
+        gesture.cancel()
+        motion.tick(performance.now())
+        cursor.precision(+e.key)
+        overlay.updateFields()
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        confirm()
+      }
+      if (e.key === 'Escape') {
+        stopInput()
+        action('end')
+      }
       if (e.key === 'Delete') remove()
     },
     dispose() {
+      stopInput()
+      document.removeEventListener('keyup', releaseInput)
+      document.removeEventListener('focusin', focusChanged)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+      window.removeEventListener('blur', stopInput)
       s.destroy()
     },
   }
