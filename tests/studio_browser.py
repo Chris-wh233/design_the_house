@@ -49,6 +49,107 @@ with sync_playwright() as pw:
         return data()['draft']
 
     old = data()
+    click('studio')
+    click('confirm:studio')
+    canvas = page.locator('canvas')
+    b = canvas.bounding_box()
+    x, y = b['x'] + b['width']/2, b['y'] + b['height']/2
+    mouse, kb = page.mouse, page.keyboard
+
+    def locate(dx, dy):
+        mouse.click(x+dx, y+dy)
+        kb.press('Enter')
+
+    locate(-130, 0)
+    kb.press('x')
+    locate(70, 40)
+    kb.press('y')
+    locate(40, -90)
+    kb.press('z')
+    locate(95, 60)
+    pts = draft()['points']
+    assert len(pts) == 4
+    for i in range(3):
+        assert all(pts[i][j] == pts[i+1][j] for j in range(3) if i != j)
+    kb.press('Escape')
+    click('newDraft')
+    click('arc')
+    before = state()
+    locate(-130, 0)
+    locate(0, 0)
+    locate(130, 0)
+    assert state() == before, 'collinear arc wrote data'
+    locate(100, -105)
+    assert draft()['curves'][0]['type'] == 'arc'
+    assert len(draft()['points']) == 2 and state()[0] == before[0]+1
+    click('newDraft')
+    click('curve')
+    before = state()
+    locate(-130, 0)
+    locate(0, -160)
+    assert state() == before
+    mouse.dblclick(x+130,y)
+    assert len(draft()['points']) == 2 and draft()['version'] == 2
+    assert state()[0] == before[0]+1
+    click('line3')
+    locate(-130, 0)
+    locate(130, 0)
+    kb.press('Escape')
+    click('fill')
+    assert len(draft()['faces']) == 1
+    click('pick')
+    mouse.click(x, y-80)
+    field = page.locator('[data-key=control1]')
+    prior = draft()
+    field.fill(str(float(field.input_value()) + 20.25))
+    field.press('Enter')
+    assert draft()['points'] == prior['points'] and draft()['curves'] != prior['curves']
+    kb.press('Control+z')
+    assert draft() == prior
+    kb.press('Control+y')
+    assert draft()['curves'] != prior['curves']
+    kb.press('Control+z')
+    click('endpoint')
+    click('fit')
+    # Use the source midpoint after undo has refitted the camera.
+    curve = prior['curves'][0]
+    for i in range(3):
+        pos = (prior['points'][0][i]+2*curve['control'][i]+prior['points'][1][i])/4
+        field = page.locator('[data-coordinate="'+str(i)+'"]')
+        field.fill(str(pos))
+        field.press('Enter')
+    assert draft() == prior
+    kb.press('Enter')
+    split = draft()
+    assert len(split['curves']) == 2 and len(split['faces'][0]['ids']) == 3
+    kb.press('Control+z')
+    assert draft() == prior
+    kb.press('Control+y')
+    assert draft() == split
+    with page.expect_download(timeout=15000) as dl:
+        click('glb')
+    assert dl.value.path().read_bytes()[:4] == b'glTF'
+    click('saveModel')
+    assert data()['assets'][-1]['curves'] == split['curves']
+    asset_id = data()['assets'][-1]['id']
+    click('place:'+asset_id)
+    mouse.move(x,y)
+    mouse.click(x,y)
+    assert data()['items'][-1]['asset'] == asset_id
+    with page.expect_download() as backup:
+        click('export')
+    stored = data()
+    assert json.loads(backup.value.path().read_bytes()) == stored
+    page.reload()
+    assert data() == stored
+    click('studio')
+    click('newDraft')
+    page.locator('#import').set_input_files(backup.value.path())
+    page.wait_for_function("JSON.parse(localStorage['roomdraft.v1']).draft.curves?.length===2")
+    assert data() == stored
+    assert not errors, errors
+    print('Axis chain, arc rejection/retry, Bezier edit, fill/split, GLB, placement, v2 .zj OK')
+
     old['confirmed'] = True
     old['draft'].update(points=[[-300,0,0],[300,0,0],[0,-300,0],[0,300,0]],
                         edges=[[0,1],[2,3]])
@@ -122,7 +223,7 @@ with sync_playwright() as pw:
     for dx,dy in [(0,0),(100,-60),(165,5)]:
         mouse.click(x+dx,y+dy)
         kb.press('Enter')
-    assert len(draft()['edges']) == 17
+    assert len(draft()['edges']) == 5 and draft()['curves'][0]['type'] == 'quadraticBezier'
     # Import an old, nonplanar bilinear patch through the real file input.
     patch = dict(old['draft'], points=[[-300,0,0],[300,0,0],[300,120,300],[-300,0,300]],
                  edges=[[0,1],[1,2],[2,3],[3,0]],
@@ -159,13 +260,17 @@ with sync_playwright() as pw:
     print('Bilinear patch, warehouse and WASD OK')
     print('WebGL studio, old .zj, snap, split, edit, undo/redo, reload, brushes OK')
     ctx.close()
-    for failure in ['read','backup']:
+    for failure in ['read','backup','invalid_curve']:
+        raw = '  {broken fixture  '
+        if failure == 'invalid_curve':
+            damaged = json.loads(json.dumps(stored))
+            damaged['draft']['curves'][0]['end'] = 99999
+            raw = json.dumps(damaged)
         ctx = browser.new_context()
         ctx.route('**/*',serve)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.add_init_script("""
-        localStorage.setItem('roomdraft.v1','  {broken fixture  ')
+        page.add_init_script("localStorage.setItem('roomdraft.v1',"+json.dumps(raw)+");"+"""
         const set=Storage.prototype.setItem
         Storage.prototype.setItem=function(k,v){
           if(k.includes('.recovery.'))throw new Error('quota')
@@ -175,7 +280,7 @@ with sync_playwright() as pw:
         page.goto(url)
         click('studio')
         click('confirm:studio')
-        assert page.evaluate("localStorage['roomdraft.v1']") == '  {broken fixture  '
+        assert page.evaluate("localStorage['roomdraft.v1']") == raw
         assert not errors, errors
         ctx.close()
     print('Original bytes preserved on read and recovery failures')

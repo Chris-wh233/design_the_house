@@ -1,3 +1,4 @@
+import { validCurves } from './studio/curves.js'
 import './style.css'
 import {
   sample,
@@ -121,9 +122,10 @@ function read(v) {
     a.points.forEach((p) => ensure(coords(p, 3)))
     const valid = (k) => Number.isInteger(k) && a.points[k]
     a.edges.forEach((e) => ensure(e.length === 2 && e.every(valid)))
+    ensure(validCurves(a))
     a.faces.forEach((f) =>
       ensure(
-        f.ids.length >= 3 &&
+        f.ids.length >= (f.sides ? 2 : 3) &&
           f.ids.every(valid) &&
           (f.corners === undefined ||
             (Array.isArray(f.corners) &&
@@ -158,6 +160,11 @@ function commit(fn, struct = false) {
   let before = JSON.stringify(d)
   try {
     fn()
+    if (!validCurves(d.draft)) {
+      d = JSON.parse(before)
+      toast('曲线参数无效，请调整坐标')
+      return false
+    }
     if (d.draft.points.length > 20000) {
       d = JSON.parse(before)
       toast('草稿最多支持 20000 个端点')
@@ -181,6 +188,7 @@ function commit(fn, struct = false) {
     save()
   }
   history()
+  return true
 }
 function history() {
   for (let [k, s] of [
@@ -259,7 +267,7 @@ function file() {
 function help() {
   modal(
     '筑间使用指南',
-    `<h3>绘制户型</h3><p>「新建」可输入尺寸或清空画布。「房间」拖出矩形，「画墙」逐点连线，双击或 Esc 结束。按住 Shift 限定水平或竖直。选择墙体后拖动端点，在属性栏调整尺寸。门窗直接点在墙上。</p><h3>进入三维空间</h3><p>确认户型后，拖动环视，滚轮缩放。「漫游」中拖动看向不同方向，W A S D 行走。从仓库选择家具，移动鼠标预览，单击落位。选中后可旋转或设置离地高度。</p><h3>在三维空间画家具</h3><p>右键拖动旋转，左键单击定位空间锚点，端点工具可创建独立点或拆分线段，Tab 切换吸附候选，按住 Alt 暂停吸附，Enter 或双击确认落笔。W/S 前后、A/D 左右、空格/Shift+空格上下；1/2/3 切换移动精度，也可直接编辑坐标。锚点世界坐标不会随视角改变。吸附起点闭合后确认填面。曲线依次确认起点、控制点和终点。也能添加几何体或试用可编辑边桌。</p><p>Ctrl + Z 撤销，Ctrl + Y 重做，Esc 结束当前操作。尺寸按墙中心线计算，单位为毫米。</p>`,
+    `<h3>绘制户型</h3><p>「新建」可输入尺寸或清空画布。「房间」拖出矩形，「画墙」逐点连线，双击或 Esc 结束。按住 Shift 限定水平或竖直。选择墙体后拖动端点，在属性栏调整尺寸。门窗直接点在墙上。</p><h3>进入三维空间</h3><p>确认户型后，拖动环视，滚轮缩放。「漫游」中拖动看向不同方向，W A S D 行走。从仓库选择家具，移动鼠标预览，单击落位。选中后可旋转或设置离地高度。</p><h3>在三维空间画家具</h3><p>右键拖动旋转，左键单击定位空间锚点，端点工具可创建独立点或拆分线段，Tab 切换吸附候选，按住 Alt 暂停吸附，Enter 或双击确认落笔。W/S 前后、A/D 左右、空格/Shift+空格上下；1/2/3 切换移动精度，也可直接编辑坐标。锚点世界坐标不会随视角改变。吸附起点闭合后确认填面。直线按 X/Y/Z 锁定对应轴，再按解除。圆弧依次确认起点、经过点、终点，贝塞尔依次确认起点、控制点、终点。用选择工具单击曲线内部可调整参数。也能添加几何体或试用可编辑边桌。</p><p>Ctrl + Z 撤销，Ctrl + Y 重做，Esc 结束当前操作。尺寸按墙中心线计算，单位为毫米。</p>`,
   )
 }
 function action(a) {
@@ -366,6 +374,10 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   const k = e.target.dataset.key
   if (!k) return
+  if (/^control[012]$/.test(k) && !$('dialog').open) {
+    view.input(k, e.target.checkValidity() ? e.target.valueAsNumber : NaN)
+    return
+  }
   const v =
     e.target.type === 'number'
       ? clamp(Math.round(+e.target.value), +e.target.min, +e.target.max)

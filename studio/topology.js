@@ -1,3 +1,4 @@
+import { evaluate, closest, splitCurve } from './curves.js'
 import { Vector3 } from 'three'
 
 // Numerical tolerance in millimetres, independent of the screen snap radius.
@@ -30,11 +31,19 @@ export function confirmVertex(m, p, splitOnly = false) {
     if (t > 0 && t < 1 && from.lerp(to, t).distanceTo(position) <= EPS)
       splits.add(pair(a, b))
   }
-  if (!splits.size && splitOnly) return id
+  const cuts = []
+  for (const c of m.curves ?? []) {
+    if (c.start === id || c.end === id) continue
+    const fn = evaluate(m, c)
+    const t = closest(fn, (q) => position.distanceToSquared(q))
+    if (t > 0 && t < 1 && fn(t).distanceTo(position) <= EPS) cuts.push([c, t])
+  }
+  if (!cuts.length && !splits.size && splitOnly) return id
   if (id < 0) {
     if (m.points.length >= 20000) throw Error('vertex limit')
     id = m.points.push(p.toArray()) - 1
   }
+  for (const [c, t] of cuts) splitCurve(m, c, id, t)
   if (!splits.size) return id
   const seen = new Set()
   m.edges = m.edges
@@ -53,6 +62,18 @@ export function confirmVertex(m, p, splitOnly = false) {
       return true
     })
   for (const f of m.faces) {
+    if (f.sides) {
+      for (let i = f.ids.length - 1; i >= 0; i--) {
+        if (
+          !f.sides[i] &&
+          splits.has(pair(f.ids[i], f.ids[(i + 1) % f.ids.length]))
+        ) {
+          f.ids.splice(i + 1, 0, id)
+          f.sides.splice(i + 1, 0, null)
+        }
+      }
+      continue
+    }
     const ids = f.ids.flatMap((a, i, ring) =>
       splits.has(pair(a, ring[(i + 1) % ring.length])) ? [a, id] : [a],
     )

@@ -1,3 +1,11 @@
+import {
+  addCurve,
+  constrain,
+  evaluate,
+  evaluator,
+  samples,
+  STEPS,
+} from './studio/curves.js'
 import { candidatesAt } from './studio/snap.js'
 import { confirmVertex } from './studio/topology.js'
 import * as T from 'three'
@@ -11,11 +19,10 @@ import {
   V,
   colors,
   same,
-  point,
   edge,
   modelGroup,
   centred,
-  candidates,
+  contours,
   primitive,
   table,
   triangles,
@@ -42,7 +49,9 @@ export function studio(app, edit) {
   let s = scene(true)
   if (!s) return unavailable(app)
   let { canvas, world, cam, ctrl, cast } = s
-  let mode = 'line3',
+  let axis = null,
+    editing = null,
+    mode = 'line3',
     start = null,
     control = null,
     col = colors[0],
@@ -87,7 +96,7 @@ export function studio(app, edit) {
       transparent: true,
     }),
   )
-  const buffer = new T.BufferAttribute(new Float32Array(12), 3)
+  const buffer = new T.BufferAttribute(new Float32Array((STEPS + 1) * 6), 3)
   highlight.geometry.setAttribute('position', buffer)
   highlight.frustumCulled = false
   highlight.renderOrder = 6
@@ -106,18 +115,22 @@ export function studio(app, edit) {
   function showHit() {
     const hit = hits[index]
     ring.hidden = !hit
-    highlight.visible = !!hit?.edges.length
+    highlight.visible = !!hit?.edges.length || !!hit?.curve
     if (!hit) return
     const q = hit.position.clone().project(cam)
     ring.style.left = ((1 + q.x) * canvas.clientWidth) / 2 + 'px'
     ring.style.top = ((1 - q.y) * canvas.clientHeight) / 2 + 'px'
     ring.textContent =
-      ['端点', '交点', '中点', '线段'][hit.rank] +
+      ['端点', '交点', '中点', hit.curve ? '曲线' : '线段'][hit.rank] +
       (hits.length > 1 ? ' ' + (index + 1) + '/' + hits.length : '')
     if (highlight.visible) {
       const pts = hit.edges.flatMap((k) =>
         m().edges[k].map((j) => V(m().points[j])),
       )
+      if (hit.curve) {
+        const ps = samples(evaluate(m(), hit.curve))
+        for (let i = 1; i < ps.length; i++) pts.push(ps[i - 1], ps[i])
+      }
       pts.forEach((p, i) => buffer.setXYZ(i, p.x, p.y, p.z))
       buffer.needsUpdate = true
       highlight.geometry.setDrawRange(0, pts.length)
@@ -160,10 +173,14 @@ export function studio(app, edit) {
   canvas.tabIndex = 0
   canvas.setAttribute('aria-label', '家具工坊三维绘制画布')
   const focusCanvas = () => canvas.focus({ preventScroll: true })
-  const drawing = () => ['line3', 'curve'].includes(mode)
+  const drawing = () => ['line3', 'curve', 'arc'].includes(mode)
   const initial = () =>
     cursor.undock(cam, ctrl.target, canvas.clientWidth, canvas.clientHeight)
   const changed = () => {
+    if (axis && start && cursor.position) {
+      const p = constrain(start, cursor.position, axis)
+      if (!p.equals(cursor.position)) cursor.locate(p)
+    }
     preview()
     overlay.updateFields()
   }
@@ -249,7 +266,7 @@ export function studio(app, edit) {
     ctrl.update()
   }
   function reset() {
-    start = control = vertex = selected = null
+    axis = editing = start = control = vertex = selected = null
     origin = null
     cursor.reset()
     stopInput()
@@ -277,7 +294,8 @@ export function studio(app, edit) {
     )
     ps.renderOrder = 4
     model.add(ps)
-    options = candidates(m())
+    preview()
+    options = contours(m())
     choice = clamp(choice, 0, Math.max(0, options.length - 1))
     candidate()
     menu()
@@ -287,7 +305,7 @@ export function studio(app, edit) {
     quick = null
     if (!options[choice]) return
     let geo = new T.BufferGeometry().setFromPoints(
-      triangles(m(), { ids: options[choice], method }),
+      triangles(m(), { ...options[choice], method }),
     )
     quick = new T.Mesh(
       geo,
@@ -307,7 +325,8 @@ export function studio(app, edit) {
         ['pick', 'MousePointer2', '选择'],
         ['endpoint', 'PlusCircle', '端点'],
         ['line3', 'PenLine', '直线'],
-        ['curve', 'Spline', '曲线'],
+        ['arc', 'Spline', '圆弧'],
+        ['curve', 'Spline', '贝塞尔'],
         ['paint', 'PaintBucket', '上色'],
         null,
         ['cube', 'Box', '方体'],
@@ -326,22 +345,37 @@ export function studio(app, edit) {
           ? '选择顶点或面'
           : mode === 'paint'
             ? '单击选面 · Enter / 双击上色'
-            : mode === 'curve'
+            : mode === 'curve' || mode === 'arc'
               ? control
                 ? '定位终点 · Enter / 双击确认'
                 : start
-                  ? '定位控制点 · Enter / 双击确认'
+                  ? (mode === 'arc' ? '定位经过点' : '定位控制点') +
+                    ' · Enter / 双击确认'
                   : '定位起点 · Enter / 双击确认'
               : start
                 ? '定位续画 · Enter / 双击确认 · Esc 收笔'
                 : '单击定位 · Enter / 双击落笔'
-    $('#hint').innerHTML = `<div class="float">${hh} · 右键旋转</div>`
+    $('#hint').innerHTML =
+      `<div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''} · 右键旋转</div>`
     let draft = m(),
-      n = options[choice]?.length,
+      n = options[choice]?.ids.length,
       f = draft.faces[selected]
-    let html = `<h2>家具工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
+    let html = `<h2>家具工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.curves?.length ?? 0} 曲线 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
     if (n)
-      html += `<div class="tip" style="margin-top:16px">闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
+      html += `<div class="tip" style="margin-top:16px">闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 && !options[choice].sides ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
+    const active = draft.curves?.find((c) => c.id === editing)
+    if (active)
+      html +=
+        section(active.type === 'arc' ? '圆弧经过点' : '贝塞尔控制点') +
+        pair(
+          ...active.control.map(
+            (v, i) =>
+              `<label>${'XYZ'[i]}<div class="field"><input type="number" data-key="control${i}" min="-1000000" max="1000000" step="any" value="${v}"></div></label>`,
+          ),
+        ) +
+        B('remove', 'Trash2', '移除曲线及关联面', 'line wide danger')
+    if (mode === 'pick' && draft.curves?.length)
+      html += '<p>单击曲线内部以编辑控制点或经过点。</p>'
     if (vertex !== null) {
       let p = draft.points[vertex]
       html +=
@@ -364,7 +398,7 @@ export function studio(app, edit) {
       section('表面颜色', `<small>${col.toUpperCase()}</small>`) +
       swatches(colors, col) +
       `<input data-key="tint" type="color" aria-label="自定义颜色" value="${col}" style="margin-top:8px;height:29px">`
-    if (['curve', 'line3', 'endpoint'].includes(mode))
+    if (['curve', 'arc', 'line3', 'endpoint'].includes(mode))
       html +=
         section('绘制平面') +
         `<select data-key="plane" aria-label="绘制平面">${[
@@ -384,7 +418,7 @@ export function studio(app, edit) {
               B('loop', 'Pentagon', '闭合', 'line'),
             )
           : '') +
-        `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`
+        `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'arc' ? '依次确认起点、经过点和终点。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。X/Y/Z 锁定世界轴，再按解除。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`
     html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !draft.faces.length)}</div>`
     panel(
       html,
@@ -405,13 +439,51 @@ export function studio(app, edit) {
     const p = planePoint(cam, ctrl.target, s.ndc(e), plane, cursor.position)
     return p ? { position: p, snapTarget: null } : null
   }
+  const curveType = () => (mode === 'arc' ? 'arc' : 'quadraticBezier')
   function linePts(p) {
-    return control
-      ? new T.QuadraticBezierCurve3(start, control, p).getPoints(12)
-      : [start, p]
+    if (!control) return [start, p]
+    const fn = evaluator(curveType(), start, control, p)
+    return fn ? samples(fn) : []
   }
+  const helpers = new T.Line(
+    new T.BufferGeometry().setFromPoints([
+      new T.Vector3(),
+      new T.Vector3(),
+      new T.Vector3(),
+    ]),
+    new T.LineBasicMaterial({
+      color: 0x9655cc,
+      transparent: true,
+      opacity: 0.6,
+      depthTest: false,
+    }),
+  )
+  const handle = new T.Mesh(
+    new T.OctahedronGeometry(1),
+    new T.MeshBasicMaterial({
+      color: 0x912bc4,
+      depthTest: false,
+      transparent: true,
+    }),
+  )
+  helpers.frustumCulled = false
+  helpers.renderOrder = 5
+  handle.renderOrder = 6
+  world.add(helpers, handle)
   function preview() {
     const p = cursor.position
+    const active = m().curves?.find((c) => c.id === editing)
+    const mark = active ? V(active.control) : control
+    helpers.visible = handle.visible = !!mark
+    if (mark) {
+      handle.position.copy(mark)
+      handle.scale.setScalar(cam.position.distanceTo(mark) * 0.006)
+      helpers.geometry.setFromPoints([
+        active ? V(m().points[active.start]) : start,
+        mark,
+        active ? V(m().points[active.end]) : p,
+      ])
+    }
     if (!drawing() || !p || !start) {
       if (guide) guide.visible = false
       return
@@ -420,11 +492,13 @@ export function studio(app, edit) {
       const geo = new T.BufferGeometry()
       geo.setAttribute(
         'position',
-        new T.BufferAttribute(new Float32Array(13 * 3), 3),
+        new T.BufferAttribute(new Float32Array((STEPS + 1) * 3), 3),
       )
       guide = new T.Line(
         geo,
-        new T.LineBasicMaterial({
+        new T.LineDashedMaterial({
+          dashSize: 20,
+          gapSize: 10,
           color: 0x078776,
           transparent: true,
           depthTest: false,
@@ -439,40 +513,58 @@ export function studio(app, edit) {
     points.forEach((q, i) => attr.setXYZ(i, q.x, q.y, q.z))
     attr.needsUpdate = true
     guide.geometry.setDrawRange(0, points.length)
+    let distances = guide.geometry.getAttribute('lineDistance')
+    if (!distances) {
+      distances = new T.BufferAttribute(new Float32Array(STEPS + 1), 1)
+      guide.geometry.setAttribute('lineDistance', distances)
+    }
+    for (let i = 1; i < points.length; i++)
+      distances.setX(
+        i,
+        distances.getX(i - 1) + points[i].distanceTo(points[i - 1]),
+      )
+    distances.needsUpdate = true
     guide.visible = true
   }
   let origin = null
   function draw(p, closing = false) {
     if (!p) return toast('请旋转视角后再落笔')
     if (!start) {
-      if (m().edges.length) {
-        const edges = m().edges
+      if (mode === 'line3' && (m().edges.length || m().curves?.length)) {
+        const count = m().edges.length + (m().curves?.length ?? 0)
         app.commit(() => confirmVertex(m(), p, true))
-        if (m().edges !== edges) redraw()
+        if (count !== m().edges.length + (m().curves?.length ?? 0)) redraw()
       }
       origin = start = p.clone()
       preview()
       menu()
       return
     }
-    if (same(start, p)) return
-    if (mode === 'curve' && !control && !closing) {
+    if (same(start, p)) return toast('请调整位置，起点与目标过近')
+    if (mode !== 'line3' && !control) {
+      if (closing) return toast('请先确认控制点或经过点')
       control = p.clone()
       preview()
       menu()
       return
     }
-    let ps = linePts(p)
-    app.commit(() => {
-      let a = confirmVertex(m(), ps[0])
-      const end = confirmVertex(m(), ps.at(-1))
-      for (let q of ps.slice(1)) {
-        let b = q === ps.at(-1) ? end : point(m(), q.toArray())
-        edge(m(), a, b)
-        a = b
-      }
-    })
-    start = closing || same(origin, p) ? null : p.clone()
+    if (
+      control &&
+      (!evaluator(curveType(), start, control, p) ||
+        (mode === 'arc' && same(control, p)))
+    )
+      return toast('三点过近或共线，请调整终点')
+    if (
+      !app.commit(() => {
+        const a = confirmVertex(m(), start),
+          end = confirmVertex(m(), p)
+        if (control) addCurve(m(), curveType(), a, end, control)
+        else edge(m(), a, end)
+      })
+    )
+      return
+    start = closing || same(origin, p) || mode !== 'line3' ? null : p.clone()
+    if (!start) axis = null
     control = null
     choice = method = 0
     preview()
@@ -520,7 +612,8 @@ export function studio(app, edit) {
         model.children.filter((o) => o.isMesh),
         false,
       )[0]
-      selected = j === null && hit ? hit.object.userData.face : null
+      editing = mode === 'pick' ? (target.snapTarget?.curve?.id ?? null) : null
+      selected = !editing && j === null && hit ? hit.object.userData.face : null
       vertex = j
 
       redraw()
@@ -570,10 +663,17 @@ export function studio(app, edit) {
   })
   canvas.addEventListener('wheel', () => gesture.cancel(), { passive: true })
   function remove() {
-    if (vertex === null && selected === null) return
+    if (!editing && vertex === null && selected === null) return
     app.commit(() => {
-      if (vertex !== null) {
+      if (editing) {
+        m().curves = m().curves.filter((c) => c.id !== editing)
+        m().faces = m().faces.filter((f) => !f.sides?.includes(editing))
+      } else if (vertex !== null) {
         let adjust = (k) => (k > vertex ? k - 1 : k)
+        if (m().curves)
+          m().curves = m()
+            .curves.filter((c) => c.start !== vertex && c.end !== vertex)
+            .map((c) => ({ ...c, start: adjust(c.start), end: adjust(c.end) }))
         m().points.splice(vertex, 1)
         m().edges = m()
           .edges.filter((e) => !e.includes(vertex))
@@ -587,7 +687,7 @@ export function studio(app, edit) {
           }))
       } else m().faces.splice(selected, 1)
     })
-    vertex = selected = null
+    editing = vertex = selected = null
     if (cursor.position) cursor.locate(cursor.position)
     preview()
     redraw()
@@ -677,13 +777,15 @@ export function studio(app, edit) {
         break
       case 'fill':
         app.commit(() =>
-          m().faces.push({ ids: options[choice], method, color: col }),
+          m().faces.push({ ...options[choice], method, color: col }),
         )
         choice = method = 0
         toast('已生成表面')
         break
       case 'loop':
         if (start && origin) {
+          if (axis && !constrain(start, origin, axis).equals(origin))
+            return toast('请先解除轴锁定')
           cursor.locate(origin)
           draw(origin, true)
           overlay.updateFields()
@@ -703,7 +805,7 @@ export function studio(app, edit) {
       }
       default:
         if (k !== 'end') mode = k
-        start = control = selected = vertex = null
+        axis = editing = start = control = selected = vertex = null
         origin = null
         gesture.cancel()
         motion.clear()
@@ -713,6 +815,14 @@ export function studio(app, edit) {
     focusCanvas()
   }
   function input(k, v) {
+    if (/^control[012]$/.test(k) && editing) {
+      if (Number.isFinite(v))
+        app.commit(() => {
+          m().curves.find((c) => c.id === editing).control[+k.at(-1)] = v
+        })
+      redraw()
+      return
+    }
     if (k === 'name' && v) app.commit(() => (m().name = v))
     if (k === 'plane') {
       plane = v
@@ -766,6 +876,14 @@ export function studio(app, edit) {
       }
       if (e.key === 'Shift') motion.setShift(e.shiftKey, performance.now())
       if (e.repeat) return
+      if (mode === 'line3' && /^[xyz]$/i.test(e.key)) {
+        e.preventDefault()
+        gesture.cancel()
+        axis = axis === e.key.toLowerCase() ? null : e.key.toLowerCase()
+        changed()
+        menu()
+        return
+      }
       if (['1', '2', '3'].includes(e.key)) {
         e.preventDefault()
         gesture.cancel()

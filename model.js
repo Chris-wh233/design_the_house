@@ -1,3 +1,4 @@
+import { boundary, evaluate, samples } from './studio/curves.js'
 import * as T from 'three'
 import { blank } from './geometry.js'
 export const colors = [
@@ -27,7 +28,7 @@ export const key = (ids) => [...ids].sort((a, b) => a - b).join('-')
 export function loops(m, from, to) {
   const adj = m.points.map(() => []),
     found = [],
-    seen = new Set(m.faces.map((f) => key(f.ids)))
+    seen = new Set(m.faces.filter((f) => !f.sides).map((f) => key(f.ids)))
   for (const [a, b] of m.edges) {
     if ((a === from && b === to) || (b === from && a === to)) continue
     adj[a].push(b)
@@ -63,7 +64,69 @@ export function candidates(m) {
   }
   return [...result.values()].sort((a, b) => a.length - b.length)
 }
-export function triangles(m, { ids, corners, method = 0 }) {
+// Trace alternate paths using actual edge identities. A chord and an arc
+// may share both endpoints and still form a valid two-sided loop.
+export function contours(m) {
+  const options = candidates(m).map((ids) => ({ ids }))
+  if (!m.curves?.length) return options
+  const adj = m.points.map(() => [])
+  function link(a, b, id) {
+    adj[a].push([b, id])
+    adj[b].push([a, id])
+  }
+  for (const [a, b] of m.edges) link(a, b, null)
+  for (const c of m.curves) link(c.start, c.end, c.id)
+  const signature = (f) =>
+    JSON.stringify(
+      f.sides
+        .map((s, i) => {
+          const a = f.ids[i],
+            b = f.ids[(i + 1) % f.ids.length]
+          return s ? 'c' + s : 'e' + Math.min(a, b) + ':' + Math.max(a, b)
+        })
+        .sort(),
+    )
+  const seen = new Set(m.faces.filter((f) => f.sides).map(signature))
+  for (const c of m.curves.slice().reverse()) {
+    for (const [first, side] of adj[c.start]) {
+      if (side === c.id) continue
+      const queue = [first],
+        prev = new Map([[first, [c.start, side]]])
+      for (let j = 0; j < queue.length && !prev.has(c.end); j++) {
+        const a = queue[j]
+        for (const [b, id] of adj[a]) {
+          if (b === c.start || prev.has(b)) continue
+          prev.set(b, [a, id])
+          queue.push(b)
+        }
+      }
+      if (!prev.has(c.end)) continue
+      const ids = [c.end],
+        sides = [c.id]
+      for (let i = c.end; i !== c.start; ) {
+        const [a, id] = prev.get(i)
+        ids.push(a)
+        sides.push(id)
+        i = a
+      }
+      const f = { ids: ids.reverse(), sides: sides.reverse() },
+        k = signature(f)
+      if (!seen.has(k) && triangles(m, f).length) {
+        seen.add(k)
+        options.push(f)
+      }
+    }
+  }
+  return options
+}
+export function triangles(m, { ids, corners, sides, method = 0 }) {
+  if (sides) {
+    const ps = boundary(m, { ids, sides })
+    return triangles(
+      { points: ps.map((p) => p.toArray()) },
+      { ids: ps.map((_, i) => i) },
+    )
+  }
   ids = corners ?? ids
   let ps = ids.map((i) => V(m.points[i])),
     n = new T.Vector3()
@@ -182,6 +245,10 @@ export function modelGroup(m, lines = false, selected = null) {
   })
   if (lines) {
     let points = m.edges.flatMap((e) => e.map((j) => V(m.points[j])))
+    for (const c of m.curves ?? []) {
+      const ps = samples(evaluate(m, c))
+      for (let i = 1; i < ps.length; i++) points.push(ps[i - 1], ps[i])
+    }
     if (points.length)
       g.add(
         new T.LineSegments(
@@ -208,8 +275,10 @@ export function centred(m) {
 }
 
 export function fitDraft(m) {
-  let box = new T.Box3().setFromPoints(m.points.map(V)),
-    v = box.isEmpty()
+  let box = new T.Box3().setFromPoints(m.points.map(V))
+  for (const c of m.curves ?? [])
+    for (const p of samples(evaluate(m, c))) box.expandByPoint(p)
+  let v = box.isEmpty()
       ? new T.Vector3(0, 250, 0)
       : box.getCenter(new T.Vector3()),
     span = Math.max(1120, box.getSize(new T.Vector3()).length())

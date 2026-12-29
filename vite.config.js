@@ -13,6 +13,8 @@ const sources = [
   'studio.js',
   'studio/anchor.js',
   'studio/snap.js',
+  'studio/curves.js',
+  'tests/curves.test.mjs',
   'studio/topology.js',
   'tests/topology.test.mjs',
   'tests/studio_browser.py',
