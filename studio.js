@@ -14,7 +14,7 @@ import {
   samples,
   STEPS,
 } from './studio/curves.js'
-import { candidatesAt } from './studio/snap.js'
+import { candidatesAt, curveIndex } from './studio/snap.js'
 import { confirmVertex } from './studio/topology.js'
 import * as T from 'three'
 import { scene, unavailable, dispose } from './scene'
@@ -74,6 +74,7 @@ export function studio(app, edit) {
     options = [],
     snap = true,
     model,
+    geometryIndex,
     guide,
     quick,
     mouse,
@@ -147,7 +148,9 @@ export function studio(app, edit) {
         m().edges[k].map((j) => V(m().points[j])),
       )
       if (hit.curve) {
-        const ps = samples(evaluate(m(), hit.curve))
+        const ps =
+          geometryIndex.entries.get(hit.curve)?.points ??
+          samples(evaluate(m(), hit.curve))
         for (let i = 1; i < ps.length; i++) pts.push(ps[i - 1], ps[i])
       }
       pts.forEach((p, i) => buffer.setXYZ(i, p.x, p.y, p.z))
@@ -171,6 +174,7 @@ export function studio(app, edit) {
             b.height,
             e.clientX - b.left,
             e.clientY - b.top,
+            geometryIndex,
           )
         : []
     if (hits.length > 1) {
@@ -365,7 +369,7 @@ export function studio(app, edit) {
     overlay.render(motion.active || rewind.active, model)
   }
   function fit() {
-    let { v, span } = fitDraft(m())
+    let { v, span } = fitDraft(m(), geometryIndex)
     ctrl.target.copy(v)
     cam.up.set(0, 1, 0)
     cam.position
@@ -390,7 +394,8 @@ export function studio(app, edit) {
   function redraw() {
     clearHover()
     if (model) dispose(model)
-    model = modelGroup(m(), true, selected)
+    geometryIndex = curveIndex(m())
+    model = modelGroup(m(), true, selected, geometryIndex)
     world.add(model)
     let g = new T.BufferGeometry().setFromPoints(m().points.map(V))
     let ps = new T.Points(
@@ -409,6 +414,17 @@ export function studio(app, edit) {
     options = contours(m())
     choice = clamp(choice, 0, Math.max(0, options.length - 1))
     candidate()
+    menu()
+  }
+  function refreshSelection() {
+    clearHover()
+    for (const obj of model.children)
+      if (obj.isMesh) {
+        const i = obj.userData.face
+        obj.material.emissive.setHex(i === selected ? 0x124b42 : 0)
+        obj.material.color.set(m().faces[i].color)
+      }
+    preview()
     menu()
   }
   function candidate() {
@@ -477,6 +493,14 @@ export function studio(app, edit) {
       n = options[choice]?.ids.length,
       f = draft.faces[selected]
     let html = `<h2>家具工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.curves?.length ?? 0} 曲线 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
+    const validFaces = model.children.filter((o) => o.isMesh).length
+    const invalid = draft.faces.length - validFaces
+    const ready = validFaces > 0 && !invalid
+    html += invalid
+      ? `<p class="mesh-note warning" role="alert">${invalid} 个面无法三角化。请检查重合点、交叉轮廓或撤销上次编辑。仍可导出 .zj 备份。</p>`
+      : ready
+        ? `<p class="mesh-note">${validFaces} 个有效面 · 可入库或导出 GLB</p>`
+        : '<p class="mesh-note">点线草稿随项目保存。闭合后确认填面，即可入库或导出 GLB。</p>'
     if (n)
       html += `<div class="tip" style="margin-top:16px">闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 && !options[choice].sides ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
     const active = draft.curves?.find((c) => c.id === editing)
@@ -579,7 +603,7 @@ export function studio(app, edit) {
         (mode === 'freehand'
           ? ''
           : `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'arc' ? '依次确认起点、经过点和终点。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。X/Y/Z 锁定世界轴，再按解除。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`)
-    html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !draft.faces.length)}</div>`
+    html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !ready)}</div>`
     panel(
       html,
       B(
@@ -588,7 +612,7 @@ export function studio(app, edit) {
         '存入仓库',
         'primary wide',
         '存入仓库',
-        !draft.faces.length,
+        !ready,
       ),
     )
     app.history()
@@ -750,7 +774,7 @@ export function studio(app, edit) {
       draw(p)
     } else if (mode === 'paint' && selected !== null && m().faces[selected]) {
       app.commit(() => (m().faces[selected].color = col))
-      redraw()
+      refreshSelection()
     }
     overlay.updateFields()
   }
@@ -786,8 +810,7 @@ export function studio(app, edit) {
       editing = mode === 'pick' ? (target.snapTarget?.curve?.id ?? null) : null
       selected = !editing && j === null && hit ? hit.object.userData.face : null
       vertex = j
-
-      redraw()
+      refreshSelection()
     }
     changed()
     return true
@@ -911,17 +934,24 @@ export function studio(app, edit) {
     )
   }
   async function exportGlb() {
+    const draft = m(),
+      name = draft.name
+    let g
     try {
+      g = centred(draft)
+      const meshes = g.children[0].children
+      if (!meshes.length || meshes.length !== draft.faces.length)
+        return toast('请先修复无效面并确认填面')
+      g.scale.setScalar(0.001)
       const { GLTFExporter } = await import(
         'three/addons/exporters/GLTFExporter.js'
       )
-      let g = centred(m())
-      g.scale.setScalar(0.001)
       let buf = await new GLTFExporter().parseAsync(g, { binary: true })
-      download(m().name + '.glb', buf, 'model/gltf-binary')
-      dispose(g)
+      download(name + '.glb', buf, 'model/gltf-binary')
     } catch {
       toast('导出失败，请检查表面')
+    } finally {
+      if (g) dispose(g)
     }
   }
   function action(a) {
@@ -1005,7 +1035,10 @@ export function studio(app, edit) {
       case 'remove':
         return remove()
       case 'saveModel': {
-        if (!m().faces.some((f) => triangles(m(), f).length))
+        if (
+          !m().faces.length ||
+          !m().faces.every((f) => triangles(m(), f).length)
+        )
           return toast('请先创建有效表面')
         let copy = structuredClone(m())
         copy.id = uid()
@@ -1026,7 +1059,11 @@ export function studio(app, edit) {
         motion.clear()
         preview()
     }
-    redraw()
+    if (k === 'fill') redraw()
+    else {
+      if (['next', 'method', 'color'].includes(k)) candidate()
+      refreshSelection()
+    }
     focusCanvas()
   }
   function input(k, v) {

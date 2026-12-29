@@ -1,5 +1,6 @@
 """Run after npm run build with Python Playwright and Chromium. No live profile."""
 import json
+import subprocess
 import shutil
 from pathlib import Path
 from urllib.parse import urlparse
@@ -47,6 +48,10 @@ with sync_playwright() as pw:
 
     def draft():
         return data()['draft']
+
+    def check_glb(download):
+        subprocess.run(['node',str(root.parent/'tests/check-glb.mjs'),str(download.path())],
+                       input=json.dumps(draft()), text=True, check=True)
 
     old = data()
     click('studio')
@@ -199,7 +204,7 @@ with sync_playwright() as pw:
     assert draft()['faces'][0]['sides']==[draft()['curves'][0]['id']]
     with page.expect_download(timeout=15000) as glb:
         click('glb')
-    assert glb.value.path().read_bytes()[:4] == b'glTF'
+    check_glb(glb.value)
     click('saveModel')
     free_asset=data()['assets'][-1]
     click('place:'+free_asset['id'])
@@ -287,7 +292,7 @@ with sync_playwright() as pw:
     assert draft() == split
     with page.expect_download(timeout=15000) as dl:
         click('glb')
-    assert dl.value.path().read_bytes()[:4] == b'glTF'
+    check_glb(dl.value)
     click('saveModel')
     assert data()['assets'][-1]['curves'] == split['curves']
     asset_id = data()['assets'][-1]['id']
@@ -306,6 +311,10 @@ with sync_playwright() as pw:
     page.locator('#import').set_input_files(backup.value.path())
     page.wait_for_function("JSON.parse(localStorage['roomdraft.v1']).draft.curves?.length===2")
     assert data() == stored
+    click('store')
+    click('edit:'+asset_id)
+    assert data()['items']==stored['items'] and data()['assets']==stored['assets']
+    click('plan')
     assert not errors, errors
     print('Axis chain, arc rejection/retry, Bezier edit, fill/split, GLB, placement, v2 .zj OK')
 
@@ -403,6 +412,9 @@ with sync_playwright() as pw:
     kb.press('Control+z')
     assert draft() == patch
     kb.press('Control+y')
+    with page.expect_download(timeout=15000) as patch_download:
+        click('glb')
+    check_glb(patch_download.value)
     click('saveModel')
     assert data()['assets'][-1]['faces'][0] == face
     page.reload()
@@ -418,6 +430,83 @@ with sync_playwright() as pw:
     assert not errors, errors
     print('Bilinear patch, warehouse and WASD OK')
     print('WebGL studio, old .zj, snap, split, edit, undo/redo, reload, brushes OK')
+    # Exercise the public project/plan controls in an isolated profile.
+    click('help')
+    assert 'GLB' in page.locator('dialog').inner_text()
+    click('close')
+    click('file')
+    click('new')
+    page.locator('dialog [data-key=width]').fill('7200')
+    page.locator('dialog [data-key=depth]').fill('4600')
+    click('rect')
+    assert len(data()['walls'])==4 and len(data()['rooms'])==1
+    click('confirm:space')
+    assert canvas.evaluate("el=>!!el.getContext('webgl2')")
+    assert data()['confirmed'] and data()['assets'][0]==old['assets'][0]
+    click('library')
+    copy_id=data()['assets'][-1]['id']
+    prior_assets=data()['assets']
+    click('edit:'+copy_id)
+    page.locator('[data-key=name]').fill('独立副本')
+    page.locator('[data-key=name]').press('Enter')
+    assert draft()['name']=='独立副本' and data()['assets']==prior_assets
+    print('Rectangular plan, empty 3D room and independent asset copy OK')
+
+    # 1,000 short paths plus one long path. Observe the actual canvas handler
+    # synchronously; report scheduling and software WebGL separately.
+    big = dict(old, name='stress', confirmed=True)
+    pts, curves = [], []
+    for i in range(1000):
+        x0,y0=(i%40)*100-1950,(i//40)*100-1200
+        pts.extend([[x0,y0,0],[x0+70,y0,0]])
+        curves.append(dict(type='quadraticBezier',id='b'+str(i),start=2*i,end=2*i+1,control=[x0+35,y0+90,30]))
+    path=[[i/19999*4000-2000,math.sin(i*.004)*500,math.sin(i*.01)*150] for i in range(20000)]
+    pts.extend([path[0],path[-1]])
+    curves.append(dict(type='freehand',id='path',start=2000,end=2001,samples=path,pinned=[],smoothing=.3,pixelLengths=[1]*20000))
+    big['draft']=dict(name='pressure',version=2,points=pts,curves=curves,faces=[],edges=[])
+    page.set_default_timeout(30000)
+    page.locator('#import').set_input_files(dict(name='stress.zj',mimeType='application/json',buffer=json.dumps(big).encode()))
+    page.wait_for_function("JSON.parse(localStorage['roomdraft.v1']).name==='stress'")
+    click('studio')
+    assert page.locator('[data-go=glb]').is_disabled()
+    assert page.locator('[data-go=saveModel]').is_disabled()
+    before=state()
+    perf=canvas.evaluate("""async el=>{
+      const bounds=el.getBoundingClientRect(),times=[],frames=[]
+      const controls=document.querySelector('#tools').firstChild
+      const gl=el.getContext('webgl2')
+      const original=gl.createBuffer
+      let buffers=0
+      gl.createBuffer=function(){buffers++;return original.call(this)}
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+      await frame();await frame()
+      const initial=buffers
+      for(let i=-10;i<100;i++){
+        const event=new PointerEvent('pointermove',{clientX:bounds.left+bounds.width*(.25+(i*37%100)/200),clientY:bounds.top+bounds.height*(.25+(i*17%100)/200)})
+        const start=performance.now()
+        el.dispatchEvent(event)
+        if(i>=0)times.push(performance.now()-start)
+      }
+      let last=await frame()
+      for(let i=0;i<12;i++){
+        el.dispatchEvent(new PointerEvent("pointermove",{clientX:bounds.left+bounds.width*(.4+i/100),clientY:bounds.top+bounds.height*.5}))
+        const now=await frame();frames.push(now-last);last=now
+      }
+      const ext=gl.getExtension('WEBGL_debug_renderer_info')
+      const renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'unknown'
+      gl.createBuffer=original
+      times.sort((a,b)=>a-b)
+      return {renderer,medianMs:times[49],p95Ms:times[94],meanFrameMs:frames.reduce((a,b)=>a+b)/frames.length,stableTools:controls===document.querySelector('#tools').firstChild,newBuffers:buffers-initial}
+    }""")
+    print('Browser stress',perf)
+    assert perf['stableTools'] and perf['newBuffers']==0
+    mouse.move(x,y)
+    mouse.click(x,y)
+    kb.press('d')
+    assert state()==before
+    page.reload()
+    assert data()['draft']==big['draft']
+    assert not errors,errors
     ctx.close()
     for failure in ['read','backup','invalid_curve','invalid_stroke']:
         raw = '  {broken fixture  '

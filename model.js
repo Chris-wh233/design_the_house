@@ -125,10 +125,33 @@ export function contours(m) {
   }
   return options
 }
-export function triangles(m, { ids, corners, sides, method = 0 }) {
+// Validate the triangles that will actually reach WebGL, including float32
+// precision at large coordinates. Preserve original project arrays unchanged.
+export function triangles(m, face) {
+  const result = tessellate(m, face)
+  const a = new T.Vector3(),
+    b = new T.Vector3(),
+    c = new T.Vector3()
+  const copy = (out, p) =>
+    out.set(Math.fround(p.x), Math.fround(p.y), Math.fround(p.z))
+  let written = 0
+  for (let i = 0; i < result.length; i += 3) {
+    copy(a, result[i])
+    copy(b, result[i + 1])
+    copy(c, result[i + 2])
+    const area = b.sub(a).cross(c.sub(a)).lengthSq()
+    if (!Number.isFinite(area)) return []
+    // Straight runs of sampled points can generate redundant zero-area ears.
+    if (area === 0) continue
+    for (let j = 0; j < 3; j++) result[written++] = result[i + j]
+  }
+  result.length = written
+  return result
+}
+function tessellate(m, { ids, corners, sides, method = 0 }) {
   if (sides) {
     const ps = boundary(m, { ids, sides })
-    return triangles(
+    return tessellate(
       { points: ps.map((p) => p.toArray()) },
       { ids: ps.map((_, i) => i) },
     )
@@ -147,6 +170,7 @@ export function triangles(m, { ids, corners, sides, method = 0 }) {
       .normalize(),
     v = new T.Vector3().crossVectors(n, u)
   const points = ps.map((p) => new T.Vector2(p.dot(u), p.dot(v)))
+  if (points.length < 3) return []
   let ears = T.ShapeUtils.triangulateShape(points, [])
   if (ears.length !== ps.length - 2) return []
   if (ids.length === 4) {
@@ -227,7 +251,7 @@ export function table() {
       primitive(m, 'box', [x, 0, z], [50, 540, 50], colors[1])
   return m
 }
-export function modelGroup(m, lines = false, selected = null) {
+export function modelGroup(m, lines = false, selected = null, index) {
   let g = new T.Group()
   m.faces.forEach((f, i) => {
     let vs = triangles(m, f)
@@ -250,15 +274,33 @@ export function modelGroup(m, lines = false, selected = null) {
     g.add(mesh)
   })
   if (lines) {
-    let points = m.edges.flatMap((e) => e.map((j) => V(m.points[j])))
-    for (const c of m.curves ?? []) {
-      const ps = samples(evaluate(m, c))
-      for (let i = 1; i < ps.length; i++) points.push(ps[i - 1], ps[i])
-    }
-    if (points.length)
+    const paths = (m.curves ?? []).map(
+      (c) => index?.entries.get(c)?.points ?? samples(evaluate(m, c)),
+    )
+    const segments = paths.reduce(
+      (n, path) => n + path.length - 1,
+      m.edges.length,
+    )
+    if (segments) {
+      const positions = new Float32Array(segments * 6)
+      let offset = 0
+      for (const edge of m.edges)
+        for (const id of edge) {
+          positions.set(m.points[id], offset)
+          offset += 3
+        }
+      for (const path of paths)
+        for (let i = 1; i < path.length; i++) {
+          path[i - 1].toArray(positions, offset)
+          path[i].toArray(positions, offset + 3)
+          offset += 6
+        }
       g.add(
         new T.LineSegments(
-          new T.BufferGeometry().setFromPoints(points),
+          new T.BufferGeometry().setAttribute(
+            'position',
+            new T.BufferAttribute(positions, 3),
+          ),
           new T.LineBasicMaterial({
             color: 0x223944,
             transparent: true,
@@ -267,6 +309,7 @@ export function modelGroup(m, lines = false, selected = null) {
           }),
         ),
       )
+    }
   }
   return g
 }
@@ -280,10 +323,11 @@ export function centred(m) {
   return root
 }
 
-export function fitDraft(m) {
+export function fitDraft(m, index) {
   let box = new T.Box3().setFromPoints(m.points.map(V))
   for (const c of m.curves ?? [])
-    for (const p of samples(evaluate(m, c))) box.expandByPoint(p)
+    for (const p of index?.entries.get(c)?.points ?? samples(evaluate(m, c)))
+      box.expandByPoint(p)
   let v = box.isEmpty()
       ? new T.Vector3(0, 250, 0)
       : box.getCenter(new T.Vector3()),

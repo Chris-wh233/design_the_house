@@ -217,44 +217,52 @@ export function strokeOverlay(world) {
 
 // Search every polyline span, including long spans between sparse samples.
 // Projected distances need perspective correction before returning a 3D t.
-export function nearestPath(path, target, project = null, camera = null) {
+export function nearestPath(
+  path,
+  target,
+  project = null,
+  camera = null,
+  blocks,
+) {
   const n = path.length - 1
   let best = Infinity,
     t = 0
-  let previous = project ? project(path[0]) : null
-  for (let i = 0; i < n; i++) {
-    const next = project ? project(path[i + 1]) : null
-    let a = path[i],
-      b = path[i + 1],
-      lo = 0,
-      hi = 1,
-      u = previous,
-      v = next
-    previous = next
-    if (project) {
-      if (Math.max(u.depth, v.depth) < camera.near) continue
-      if (u.depth < camera.near) {
-        lo = (camera.near - u.depth) / (v.depth - u.depth)
-        u = project(a.clone().lerp(b, lo))
-      } else if (v.depth < camera.near) {
-        hi = (camera.near - u.depth) / (v.depth - u.depth)
-        v = project(a.clone().lerp(b, hi))
+  for (const { start, end } of blocks ?? [{ start: 0, end: n }]) {
+    let previous = project ? project(path[start]) : null
+    for (let i = start; i < end; i++) {
+      const next = project ? project(path[i + 1]) : null
+      let a = path[i],
+        b = path[i + 1],
+        lo = 0,
+        hi = 1,
+        u = previous,
+        v = next
+      previous = next
+      if (project) {
+        if (Math.max(u.depth, v.depth) < camera.near) continue
+        if (u.depth < camera.near) {
+          lo = (camera.near - u.depth) / (v.depth - u.depth)
+          u = project(a.clone().lerp(b, lo))
+        } else if (v.depth < camera.near) {
+          hi = (camera.near - u.depth) / (v.depth - u.depth)
+          v = project(a.clone().lerp(b, hi))
+        }
+        a = u.screen
+        b = v.screen
       }
-      a = u.screen
-      b = v.screen
+      const axis = b.clone().sub(a)
+      const r = Math.min(
+        1,
+        Math.max(0, target.clone().sub(a).dot(axis) / (axis.lengthSq() || 1)),
+      )
+      const d = target.distanceToSquared(a.clone().lerp(b, r))
+      if (d >= best) continue
+      best = d
+      const fraction = camera?.isPerspectiveCamera
+        ? (r * u.depth) / ((1 - r) * v.depth + r * u.depth)
+        : r
+      t = (i + lo + (hi - lo) * fraction) / n
     }
-    const axis = b.clone().sub(a)
-    const r = Math.min(
-      1,
-      Math.max(0, target.clone().sub(a).dot(axis) / (axis.lengthSq() || 1)),
-    )
-    const d = target.distanceToSquared(a.clone().lerp(b, r))
-    if (d >= best) continue
-    best = d
-    const fraction = camera?.isPerspectiveCamera
-      ? (r * u.depth) / ((1 - r) * v.depth + r * u.depth)
-      : r
-    t = (i + lo + (hi - lo) * fraction) / n
   }
   return t
 }

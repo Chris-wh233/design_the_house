@@ -1,15 +1,7 @@
 import { validCurves } from './studio/curves.js'
+import { loadProject, key, read, projectLimit } from './project.js'
 import './style.css'
-import {
-  sample,
-  base,
-  roomsFor,
-  rectangle,
-  clamp,
-  blank,
-  fits,
-  length,
-} from './geometry'
+import { sample, base, roomsFor, rectangle, clamp } from './geometry'
 import {
   $,
   B,
@@ -26,32 +18,30 @@ import { plan } from './plan'
 import { space } from './space'
 import { studio } from './studio'
 
-const key = 'roomdraft.v1',
-  undo = [],
+const undo = [],
   redo = []
 let d,
+  rs,
   view,
   mode = 'plan',
   locked = false,
   saved = true
-try {
-  const raw = localStorage.getItem(key)
-  d = raw !== null ? read(JSON.parse(raw)) : sample()
-} catch {
-  d = sample()
-  locked = true
-  saved = false
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw !== null) {
-      localStorage.setItem(key + '.recovery.' + Date.now(), raw)
-      locked = false
-      toast('上次记录无法载入，已保留恢复副本')
-    }
-  } catch {
-    saved = false
-  }
-  if (locked) toast('无法备份原记录，已暂停自动保存，请导出项目')
+function initialize() {
+  const state = loadProject({
+    getItem: (k) => localStorage.getItem(k),
+    setItem: (k, v) => localStorage.setItem(k, v),
+  })
+  d = state.data
+  rs = state.rooms
+  locked = !!state.locked
+  saved = !locked
+  if (locked)
+    toast(
+      state.backedUp
+        ? '已保留原记录和恢复副本，自动保存暂停'
+        : '无法读取或备份原记录，自动保存暂停',
+    )
+  if (state.fresh) save()
 }
 const app = {
   get d() {
@@ -66,84 +56,6 @@ const app = {
   history,
   head,
   confirm,
-}
-let rs = roomsFor(d)
-function read(v) {
-  const coords = (p, n) =>
-    Array.isArray(p) &&
-    p.length === n &&
-    p.every((x) => Number.isFinite(x) && Math.abs(x) <= 1e6)
-  function ensure(test) {
-    if (!test) throw Error('invalid')
-  }
-  ensure(
-    v &&
-      typeof v.name === 'string' &&
-      v.walls.length <= 800 &&
-      Number.isFinite(v.height) &&
-      Number.isFinite(v.thick) &&
-      v.height >= 2200 &&
-      v.height <= 8000 &&
-      v.thick >= 50 &&
-      v.thick <= 600,
-  )
-  v.walls.forEach((w) => {
-    ensure(
-      coords(w.a, 2) &&
-        coords(w.b, 2) &&
-        length(w) > 0 &&
-        /^[a-z0-9]+$/.test(w.id),
-    )
-    w.holes.forEach((h) =>
-      ensure(
-        ['window', 'door'].includes(h.type) &&
-          Number.isFinite(h.x) &&
-          Number.isFinite(h.w) &&
-          fits(w, h) &&
-          /^[a-z0-9]+$/.test(h.id),
-      ),
-    )
-  })
-  v.rooms.forEach((r) =>
-    ensure(
-      coords(r.p, 2) &&
-        Number.isInteger(r.color) &&
-        r.color >= 0 &&
-        r.color < 8 &&
-        typeof r.name === 'string',
-    ),
-  )
-  for (let a of [...v.assets, v.draft]) {
-    ensure(
-      typeof a.name === 'string' &&
-        a.points.length <= 20000 &&
-        (!a.id || /^[a-z0-9]+$/.test(a.id)),
-    )
-    a.points.forEach((p) => ensure(coords(p, 3)))
-    const valid = (k) => Number.isInteger(k) && a.points[k]
-    a.edges.forEach((e) => ensure(e.length === 2 && e.every(valid)))
-    ensure(validCurves(a))
-    a.faces.forEach((f) =>
-      ensure(
-        f.ids.length >= (f.sides ? 1 : 3) &&
-          f.ids.every(valid) &&
-          (f.corners === undefined ||
-            (Array.isArray(f.corners) &&
-              f.corners.length >= 3 &&
-              f.corners.every((k) => valid(k) && f.ids.includes(k)))) &&
-          /^#[a-fA-F0-9]{6}$/.test(f.color),
-      ),
-    )
-  }
-  v.items.forEach((i) =>
-    ensure(
-      v.assets.some((a) => a.id === i.asset) &&
-        coords(i.pos, 3) &&
-        Number.isFinite(i.angle) &&
-        /^[a-z0-9]+$/.test(i.id),
-    ),
-  )
-  return v
 }
 function save() {
   if (locked) return head()
@@ -212,7 +124,7 @@ function restore(from, to) {
 }
 function head() {
   $('header').innerHTML =
-    `<div class="identity"><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#087968"/><path d="m7 12 11-6 11 6v12l-11 6L7 24zm0 0 11 6 11-6M18 18v12M12.5 9l11 6v6l-5.5 3" stroke="white" stroke-linejoin="round" stroke-width="2"/></svg>筑间</div><i></i><button data-go="file" class="filename"><span>${esc(d.name)}</span>${icon('ChevronDown', 15)}</button><small class="saved">${icon('CheckCheck', 15)}${saved ? '已保存' : '未保存'}</small></div><nav>${[
+    `<div class="identity"><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#087968"/><path d="m7 12 11-6 11 6v12l-11 6L7 24zm0 0 11 6 11-6M18 18v12M12.5 9l11 6v6l-5.5 3" stroke="white" stroke-linejoin="round" stroke-width="2"/></svg>筑间</div><i></i><button data-go="file" class="filename"><span>${esc(d.name)}</span>${icon('ChevronDown', 15)}</button><small role="status" class="saved ${saved ? '' : 'warning'}">${saved ? icon('CheckCheck', 15) + '已保存' : locked ? '自动保存暂停' : '未保存 · 请导出'}</small></div><nav>${[
       ['plan', 'LayoutDashboard', '户型绘制'],
       ['space', 'Box', '三维空间'],
       ['studio', 'PencilRuler', '家具工坊'],
@@ -267,7 +179,12 @@ function file() {
 function help() {
   modal(
     '筑间使用指南',
-    `<h3>绘制户型</h3><p>「新建」可输入尺寸或清空画布。「房间」拖出矩形，「画墙」逐点连线，双击或 Esc 结束。按住 Shift 限定水平或竖直。选择墙体后拖动端点，在属性栏调整尺寸。门窗直接点在墙上。</p><h3>进入三维空间</h3><p>确认户型后，拖动环视，滚轮缩放。「漫游」中拖动看向不同方向，W A S D 行走。从仓库选择家具，移动鼠标预览，单击落位。选中后可旋转或设置离地高度。</p><h3>在三维空间画家具</h3><p>右键拖动旋转，左键单击定位空间锚点，端点工具可创建独立点或拆分线段，Tab 切换吸附候选，按住 Alt 暂停吸附，Enter 或双击确认落笔。W/S 前后、A/D 左右、空格/Shift+空格上下；1/2/3 切换移动精度，也可直接编辑坐标。锚点世界坐标不会随视角改变。吸附起点闭合后确认填面。直线按 X/Y/Z 锁定对应轴，再按解除。圆弧依次确认起点、经过点、终点，贝塞尔依次确认起点、控制点、终点。自由画笔先确认起点，再拖动或按键续画，松开暂停，U 沿未提交轨迹回撤，长按加速，松开停止。Enter 或双击完成。Esc 先取消虚线连接，再取消本次绘制。用选择工具单击参数曲线内部可调整参数。也能添加几何体或试用可编辑边桌。</p><p>Ctrl + Z 撤销，Ctrl + Y 重做，Esc 结束当前操作。尺寸按墙中心线计算，单位为毫米。</p>`,
+    `<div class="guide">
+    <h3>01　户型与空间</h3><p>「新建」可输入矩形尺寸或清空画布。「房间」拖出矩形，「画墙」逐点连线，双击或 Esc 结束。Shift 限制水平或竖直。拖动墙端点修改轮廓，门窗直接点在墙上。确认闭合户型后进入空房，漫游时拖动环视，WASD 行走，Esc 退出。</p>
+    <h3>02　锚点与吸附</h3><p>右键旋转，中键平移，滚轮缩放。单击定位，Enter 或双击确认。W/S 控制深度，A/D 左右，空格上移，Shift+空格下移。1/2/3 切换精度。坐标框内 Enter 只确认数值。Tab 切换吸附候选，Alt 暂停吸附。端点工具可独立落点或拆分经过它的线。</p>
+    <h3>03　画笔与填面</h3><p>直线连续落笔，X/Y/Z 锁轴，再按解除，Esc 收笔。圆弧确认起点、经过点、终点，贝塞尔确认起点、控制点、终点。选择曲线内部可编辑参数。闭合后检查预览，切换候选或四边形面片再确认填面。上色也需 Enter 或双击确认。</p>
+    <h3>04　自由绘制</h3><p>先确认起点，再拖动或按键续画。松开暂停，可旋转视角。单击预览虚线，Esc 先取消定位，再取消整条。U 沿原轨迹回撤，长按加速。Enter 或双击完成。Ctrl+Z 撤销已提交操作，Ctrl+Y 重做。</p>
+    <h3>05　保存与交付</h3><p>点线草稿随项目保存。有效填面可入库并摆放，R 旋转，单击室内地面落位。编辑仓库副本不会改变原摆放。GLB 仅含表面，单位为米。导出 .zj 保留完整项目，导入会替换当前设计。自动保存暂停时请先导出，保留原记录以便恢复。</p></div>`,
   )
 }
 function action(a) {
@@ -348,11 +265,17 @@ $('#import').onchange = async (e) => {
   e.target.value = ''
   if (!f) return
   try {
-    if (f.size > 12000000) throw Error()
+    if (f.size > projectLimit) throw Error()
     const n = read(JSON.parse(await f.text()))
     roomsFor(n)
     replace(n)
-    toast('已载入项目')
+    toast(
+      locked
+        ? '已载入，自动保存仍暂停，请导出 .zj'
+        : saved
+          ? '已载入项目'
+          : '已载入但未保存，请导出 .zj',
+    )
   } catch {
     toast('文件格式不正确或超过 12 MB')
   }
@@ -404,5 +327,5 @@ document.addEventListener('keydown', (e) => {
   }
   view.key?.(e)
 })
-save()
+initialize()
 go('plan')

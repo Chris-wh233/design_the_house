@@ -1,9 +1,73 @@
 import { nearestPath } from './brushes/freehand.js'
-import { evaluate, closest } from './curves.js'
-import { Vector2, Vector3 } from 'three'
+import { evaluate, closest, samples } from './curves.js'
+import { Box3, Vector2, Vector3 } from 'three'
 import { intersection, EPS } from './topology.js'
 
-export function candidatesAt(m, cam, w, h, x, y) {
+// A snapshot lives only until the next geometry commit. Cache conservative
+// screen rectangles per camera pose, never the final snap result.
+export function curveIndex(m) {
+  const entries = new Map()
+  for (const c of m.curves ?? []) {
+    const fn = evaluate(m, c),
+      points = fn.path ?? samples(fn),
+      blocks = []
+    for (let start = 0; start < points.length - 1; start += 128) {
+      const end = Math.min(start + 128, points.length - 1)
+      const box = new Box3().setFromPoints(points.slice(start, end + 1))
+      if (c.type === 'quadraticBezier')
+        box.expandByPoint(new Vector3(...c.control))
+      // A 48th of an arc spans at most 7.5 degrees. The chord length
+      // exceeds the sagitta, even when the camera is not normal to the arc.
+      if (c.type === 'arc') box.expandByScalar(points[0].distanceTo(points[1]))
+      blocks.push({ start, end, box })
+    }
+    entries.set(c, { fn, points, blocks })
+  }
+  return { entries }
+}
+function projectBlocks(index, cam, w, h, project) {
+  const pose = [
+    w,
+    h,
+    ...cam.matrixWorld.elements,
+    ...cam.projectionMatrix.elements,
+  ].join()
+  if (index.pose === pose) return
+  for (const { blocks } of index.entries.values())
+    for (const block of blocks) {
+      const { min, max } = block.box
+      let left = Infinity,
+        right = -Infinity,
+        top = Infinity,
+        bottom = -Infinity
+      for (let i = 0; i < 8; i++) {
+        const { screen, depth } = project(
+          new Vector3(
+            i & 1 ? max.x : min.x,
+            i & 2 ? max.y : min.y,
+            i & 4 ? max.z : min.z,
+          ),
+        )
+        if (depth <= cam.near) {
+          left = top = -Infinity
+          right = bottom = Infinity
+          break
+        }
+        left = Math.min(left, screen.x)
+        right = Math.max(right, screen.x)
+        top = Math.min(top, screen.y)
+        bottom = Math.max(bottom, screen.y)
+      }
+      Object.assign(block, {
+        left: left - 12,
+        right: right + 12,
+        top: top - 12,
+        bottom: bottom + 12,
+      })
+    }
+  index.pose = pose
+}
+export function candidatesAt(m, cam, w, h, x, y, index) {
   cam.updateMatrixWorld()
   const mouse = new Vector2(x, y),
     hits = [],
@@ -73,11 +137,17 @@ export function candidatesAt(m, cam, w, h, x, y) {
     })
     near.push(id)
   })
+  if (index) projectBlocks(index, cam, w, h, project)
   for (const c of m.curves ?? []) {
-    const fn = evaluate(m, c)
+    const entry = index?.entries.get(c)
+    const blocks = entry?.blocks.filter(
+      (b) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom,
+    )
+    if (blocks && !blocks.length) continue
+    const fn = entry?.fn ?? evaluate(m, c)
     add(2, fn(0.5), c.id, [], c, 0.5)
     const t = fn.path
-      ? nearestPath(fn.path, mouse, project, cam)
+      ? nearestPath(fn.path, mouse, project, cam, blocks)
       : closest(fn, (p) => mouse.distanceToSquared(project(p).screen))
     const p = fn(t)
     add(3, p, c.id, [], c, t)

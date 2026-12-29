@@ -922,3 +922,24 @@ dialog::backdrop {
   pointer-events: none;
   z-index: 5;
 }
+
+.mesh-note {
+  margin: 12px 0;
+  padding: 9px 12px;
+  background: var(--mint);
+  color: #145b50;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.saved.warning,
+.mesh-note.warning {
+  color: #944411;
+  background: #fff1dd;
+  display: inline-flex;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.guide h3 { color: var(--g); margin: 17px 0 6px; }
+.guide p { line-height: 1.7; font-size: 14px; }
+dialog:has(.guide) { width: min(610px,94vw); }
