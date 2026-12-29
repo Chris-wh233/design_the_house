@@ -39,6 +39,7 @@ export class Stroke {
     this.clear()
   }
   clear() {
+    this.mirror = null
     this.samples = []
     this.pixelLengths = []
     this.pinned = new Set()
@@ -68,6 +69,12 @@ export class Stroke {
     this.pinned.add(i)
     this.pending = null
     return true
+  }
+  reflected() {
+    const axis = this.mirror
+    if (axis == null || this.samples.every((p) => Math.abs(p[axis]) < 1e-7))
+      return null
+    return this.samples.map((p) => p.map((v, i) => (i === axis ? -v : v)))
   }
   definition(start, end) {
     return {
@@ -172,6 +179,20 @@ export function strokeOverlay(world) {
       transparent: true,
     }),
   )
+  const twin = new Line(
+    path.geometry,
+    new LineBasicMaterial({
+      color: 0xb15ad1,
+      depthTest: false,
+      transparent: true,
+    }),
+  )
+  twin.frustumCulled = false
+  twin.visible = false
+  twin.renderOrder = 4
+  world.add(twin)
+  const colors = new BufferAttribute(new Float32Array(MAX_SAMPLES * 3), 3)
+  path.geometry.setAttribute('color', colors)
   const link = make(
     2,
     new LineDashedMaterial({
@@ -187,6 +208,22 @@ export function strokeOverlay(world) {
   return (stroke, scale) => {
     const n = stroke.samples.length
     path.visible = n > 1
+    twin.visible = path.visible && stroke.mirror != null
+    if (twin.visible) twin.scale.set(1, 1, 1).setComponent(stroke.mirror, -1)
+    if (path.material.vertexColors !== !!stroke.gradient) {
+      path.material.vertexColors = !!stroke.gradient
+      path.material.color.set(stroke.gradient ? 0xffffff : 0x087dba)
+      path.material.needsUpdate = true
+    }
+    if (stroke.gradient && n > 1) {
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1)
+        colors.setXYZ(i, t, 0.35 - 0.2 * t, 0.95 - 0.92 * t)
+      }
+      colors.clearUpdateRanges()
+      colors.addUpdateRange(0, n * 3)
+      colors.needsUpdate = true
+    }
     link.visible = !!stroke.pending
     const attr = path.geometry.attributes.position
     const from =

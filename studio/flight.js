@@ -1,6 +1,7 @@
 import { Vector3, Quaternion, MathUtils } from 'three'
 import { FlightPath } from './flight-path.js'
 import { advance } from './flight-nav.js'
+import { MAX_SAMPLES } from './brushes/freehand.js'
 import { LIMIT, PRECISION } from './anchor.js'
 
 export const turns = { 1: [0.1, 5], 2: [1, 30], 3: [5, 90] }
@@ -22,14 +23,87 @@ export class Flight {
     this.path = FlightPath.open(stroke)
     this.target = null
     this.velocity = 0
+    this.constraint = ''
+    this.radius = 0
+    this.rear = false
     settings.brake ??= 'slow'
   }
   forward() {
     return new Vector3(0, 0, -1).applyQuaternion(this.orientation)
   }
+  constrain(mode) {
+    this.target = null
+    this.radius = 0
+    this.constraint = mode
+    if (!mode) return
+    const d = this.forward()
+    const axis = 'XYZ'.indexOf(mode.at(-1))
+    if (mode.startsWith('p')) {
+      d.setComponent(axis, 0)
+      if (d.lengthSq() < 1e-12) d.setComponent((axis + 1) % 3, 1)
+    } else d.set(0, 0, 0).setComponent(axis, mode.startsWith('-') ? -1 : 1)
+    this.orientation
+      .premultiply(
+        new Quaternion().setFromUnitVectors(this.forward(), d.normalize()),
+      )
+      .normalize()
+  }
+  pin() {
+    const i = this.stroke.samples.length - 1
+    this.stroke.pinned.add(i)
+    const r = this.path.route[i]
+    if (r.p === this.path.tip) r.pinned = true
+    this.path.version++
+  }
+  bend(distance) {
+    const n = Math.ceil(Math.abs(distance / this.radius) / (Math.PI / 90))
+    if (n + this.stroke.samples.length > MAX_SAMPLES) {
+      this.warning('圆弧采样超限，请缩短距离')
+      this.keys.delete('enter')
+      return false
+    }
+    const angle = distance / this.radius / n
+    const chord = 2 * this.radius * Math.sin(angle / 2)
+    const half = new Quaternion().setFromAxisAngle(
+      new Vector3(0, 1, 0),
+      angle / 2,
+    )
+    for (let i = 0; i < n; i++) {
+      const dir = new Vector3(0, 0, -1)
+        .applyQuaternion(half)
+        .applyQuaternion(this.orientation)
+      const p = this.stroke.tip.addScaledVector(dir, chord)
+      if (!this.cursor.locate(p) || !this.path.append(p, this.pixel)) {
+        this.cursor.locate(this.stroke.tip)
+        this.keys.delete('enter')
+        this.warning('已到绘制范围')
+        return false
+      }
+      this.pin()
+      this.orientation.multiply(half).multiply(half).normalize()
+    }
+    return true
+  }
   rotate(x, y, degrees) {
     if (!x && !y) return
     this.target = null
+    if (this.constraint) {
+      if (this.constraint.startsWith('p')) {
+        const normal = new Vector3().setComponent(
+          'XYZ'.indexOf(this.constraint[1]),
+          1,
+        )
+        this.orientation
+          .premultiply(
+            new Quaternion().setFromAxisAngle(
+              normal,
+              Math.sign(y || x) * MathUtils.degToRad(degrees),
+            ),
+          )
+          .normalize()
+      }
+      return
+    }
     const axis = new Vector3(x, y, 0).normalize()
     this.orientation
       .multiply(
@@ -45,6 +119,7 @@ export class Flight {
     ]
   }
   setAngles(yaw, pitch) {
+    this.constrain('')
     this.target = null
     this.orientation.setFromAxisAngle(
       new Vector3(0, 1, 0),
@@ -58,6 +133,7 @@ export class Flight {
     )
   }
   home(entry) {
+    this.constrain('')
     this.target = null
     if (entry) this.orientation.copy(this.entry)
     else this.setAngles(this.angles()[0], 0)
@@ -72,6 +148,7 @@ export class Flight {
         .some((v) => !Number.isFinite(v) || Math.abs(v) > LIMIT)
     )
       return false
+    this.constrain('')
     this.orientation
       .premultiply(
         new Quaternion().setFromUnitVectors(this.forward(), delta.normalize()),
@@ -84,7 +161,10 @@ export class Flight {
     const mark = this.path.marks.findLast((m) => m.at < this.path.length - 1e-7)
     if (!mark) return false
     this.seek(mark.at)
-    if (this.settings.restoreDirection) this.orientation.copy(mark.orientation)
+    if (this.settings.restoreDirection) {
+      this.constrain('')
+      this.orientation.copy(mark.orientation)
+    }
     return true
   }
   seek(length) {
@@ -99,6 +179,7 @@ export class Flight {
       this.seek(this.path.length + distance)
       return true
     }
+    if (this.radius && distance > 0) return this.bend(distance)
     const target = this.target?.point
     const remaining = target?.distanceTo(this.cursor.position)
     if (target)
@@ -143,6 +224,7 @@ export class Flight {
     ;[this.settings.angle, this.settings.rate] = turns[n]
   }
   clear() {
+    this.rear = false
     this.keys.clear()
     this.velocity = 0
   }

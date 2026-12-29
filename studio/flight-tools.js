@@ -309,7 +309,7 @@ export function flightTools({
     nearest = closest
     const p = cursor.position
     prediction = nav.predict(p, dir)
-    const target = pilot.target
+    const target = pilot.rear ? null : pilot.target
     const hint = el('.fp-predict')
     hint.classList.toggle('locked', !!target)
     hint.textContent = target
@@ -336,7 +336,7 @@ export function flightTools({
       ' mm/s   ·   检查点 ' +
       path.activeMarks.length +
       (path.remaining ? '   可恢复 ' + fmt(path.remaining) + ' mm' : '')
-    compass(el('.fp-compass'), pilot.orientation)
+    compass(el('.fp-compass'), eye.quaternion)
     ghost.update()
     return target?.point ?? prediction?.point
   }

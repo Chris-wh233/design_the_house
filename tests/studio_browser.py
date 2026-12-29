@@ -755,6 +755,63 @@ with sync_playwright() as pw:
     assert state()[1]==snap[1] and not errors,errors
     print('Flight prediction, lock, precision, local recovery, statistics and closed path OK')
     ctx.close()
+    # Fresh isolated profile for first-person keyboard and map controls.
+    ctx = browser.new_context(viewport={'width':1280, 'height':820})
+    ctx.route('**/*',serve)
+    page=ctx.new_page()
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.add_init_script('''window.writes=0
+        const set=Storage.prototype.setItem
+        Storage.prototype.setItem=function(...args){
+            window.writes++
+            return set.apply(this,args)
+        }''')
+    page.goto(url)
+    click('studio')
+    click('confirm:studio')
+    mouse,kb=page.mouse,page.keyboard
+    click('freehand')
+    for i,n in enumerate([100,300,200]):
+        field=page.locator('[data-coordinate]').nth(i)
+        field.fill(str(n))
+        field.press('Enter')
+    kb.press('Enter')
+    base=state()
+    click('flight')
+    page.locator('[data-tab=assist]').click()
+    for attr,value in [('grid','三面'),('mirror','0'),('direction','X')]:
+        page.locator('[data-'+attr+']').select_option(value)
+    page.locator('[data-gradient]').check()
+    field=page.locator('[data-param=fov]')
+    field.fill('90')
+    field.press('Enter')
+    kb.press('Enter')
+    kb.press('b')
+    kb.down('r')
+    kb.press('Enter')
+    assert '回头观察' in page.locator('.fp-position').inner_text()
+    kb.up('r')
+    field=page.locator('[data-radius]')
+    field.fill('50')
+    field.press('Enter')
+    kb.press('Enter')
+    kb.press('u')
+    kb.press('i')
+    assert state()==base
+    kb.press('Control+Enter')
+    a,b=draft()['curves'][-2:]
+    assert 1 in a['pinned'] and len(a['samples'])>4,a
+    assert a['samples'][1]==[110,300,200],a
+    for p,q in zip(a['samples'],b['samples']):
+        assert q==[-p[0],p[1],p[2]]
+    assert state()[0]==base[0]+1
+    kb.press('Control+z')
+    assert state()[1]==base[1]
+    kb.press('Control+y')
+    page.reload()
+    assert draft()['curves'][-2:]==[a,b] and not errors,errors
+    print('Rear view, grid, FOV, constraint, arc, pin, mirror, undo and reload OK')
+    ctx.close()
     for failure in ['read','backup','invalid_curve','invalid_stroke']:
         raw = '  {broken fixture  '
         if failure == 'invalid_stroke':

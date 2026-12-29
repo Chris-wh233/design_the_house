@@ -1,5 +1,5 @@
 import { flightPanels, flightTools } from './flight-tools.js'
-import { PerspectiveCamera, Vector3, Raycaster } from 'three'
+import { GridHelper, PerspectiveCamera, Vector3, Raycaster } from 'three'
 import { icon, toast } from '../ui.js'
 import { Flight } from './flight.js'
 import { nearestIndex } from './nearest.js'
@@ -172,7 +172,31 @@ function miniMap(root, m, index, settings, focus, dirty) {
     layer(ctx, axis, x, y, span, width)
     ctx.strokeStyle = '#1585d2'
     ctx.lineWidth = 2 / s
-    trace(ctx, stroke.samples, xy)
+    if (stroke.gradient && stroke.samples.length > 1) {
+      // Color by progress even when the projected endpoints coincide.
+      const last = stroke.samples.length - 1
+      const step = Math.ceil(last / 48)
+      for (let i = 0; i < last; i += step) {
+        const t = i / last
+        ctx.strokeStyle =
+          'rgb(' +
+          Math.round(21 + 221 * t) +
+          ', ' +
+          Math.round(133 - 43 * t) +
+          ', ' +
+          Math.round(210 - 174 * t) +
+          ')'
+        trace(ctx, stroke.samples.slice(i, i + step + 1), xy)
+      }
+    } else trace(ctx, stroke.samples, xy)
+    if (stroke.mirror != null) {
+      ctx.strokeStyle = '#b15ad1'
+      trace(ctx, stroke.samples, (p) => {
+        const q = [...p]
+        q[stroke.mirror] *= -1
+        return xy(q)
+      })
+    }
     if (path.remaining) {
       ctx.beginPath()
       ctx.moveTo(...xy(path.tip))
@@ -342,21 +366,50 @@ export function flightView({
       <div class="fp-actions">
         <b>第一人称</b>
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
-        <button data-settings data-tab="settings">灵敏度</button>
+        <button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
         <button data-tab="precision">精确 L</button><button data-tab="target">目标 F</button>
         <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button>
       </div>
       ${flightPanels}
+      <div class="fp-row" data-sheet="assist" hidden>
+      <label>方向<select data-direction><option value="">自由</option>${['X', 'Y', 'Z', '-X', '-Y', '-Z', 'pX', 'pY', 'pZ'].map((v, i) => '<option value="' + v + '">' + ['+X', '+Y', '+Z', '−X', '−Y', '−Z', 'YZ 面', 'XZ 面', 'XY 面'][i] + '</option>').join('')}</select></label>
+      <label>半径 mm（正左负右）<input type="number" data-radius value="0" min="-60000" max="60000" step="any" required></label>
+      <label>整笔镜像<select data-mirror><option value="">关闭</option><option value="0">YZ 面</option><option value="1">XZ 面</option><option value="2">XY 面</option></select></label>
+      ${field('fov', '视场角 °', 30, 120)}
+      <label>网格 100 mm<select data-grid><option value="">关闭</option><option>XZ</option><option>XY</option><option>YZ</option><option>三面</option></select></label>
+      <label><input type="checkbox" data-gradient>轨迹渐变</label>
+      <button data-pin>关键点 B</button>
+      </div>
       <div class="fp-settings" data-sheet="settings" hidden>
         ${field('angle', '转向 °', 0.01, 180)}${field('rate', '转速 °/s', 0.1, 720)}${field('step', '步长 mm', 0.1, 10000)}${field('speed', '速度 mm/s', 0.1, 10000)}
         <label><input type="checkbox" data-history>计入当前原始轨迹，排除末端 20 mm</label>
       </div>
-      <div class="fp-guide">W/S 抬头与低头　A/D 左右转向　Enter 前进　U 回撤　I 恢复　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
+      <div class="fp-guide">按住 R 回头　W/S 抬头与低头　A/D 左右转向　Enter 前进　U 回撤　I 恢复　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
     </div>`
   canvas.parentElement.append(root)
   document.body.classList.add('flying')
   const el = (q) => root.querySelector(q)
   const focus = () => root.focus({ preventScroll: true })
+  settings.fov ??= 75
+  el('[data-mirror]').value = stroke.mirror ?? ''
+  el('[data-gradient]').checked = !!stroke.gradient
+  const grids = ['XZ', 'XY', 'YZ'].map((plane, i) => {
+    const grid = new GridHelper(4000, 40, 0x238778, 0x7a969b)
+    grid.rotation.x = i === 1 ? Math.PI / 2 : 0
+    grid.rotation.z = i === 2 ? Math.PI / 2 : 0
+    grid.material.transparent = true
+    grid.material.opacity = 0.32
+    grid.material.depthWrite = false
+    grid.visible = false
+    grid.position.fromArray(stroke.samples[0])
+    s.world.add(grid)
+    return { grid, plane }
+  })
+  function pin() {
+    pilot.pin()
+    toast('已标记关键点，平滑时保留位置')
+    focus()
+  }
   const info = el('.fp-near'),
     marker = el('.fp-marker')
   const ray = new Raycaster()
@@ -376,6 +429,7 @@ export function flightView({
     focus,
     dirty: () => (dirty = true),
   })
+  let rear = false
   let lastVersion = -1,
     lastSpeed = -1
   const last = new Vector3(NaN, 0, 0),
@@ -401,6 +455,24 @@ export function flightView({
         cursor.configure(k, field.valueAsNumber)
       else settings[k] = field.valueAsNumber
     }
+    if (field.matches('[data-direction]')) pilot.constrain(field.value)
+    if (field.matches('[data-radius]') && field.checkValidity()) {
+      pilot.constrain('')
+      pilot.radius = field.valueAsNumber
+      if (Math.abs(pilot.radius) < 1) pilot.radius = 0
+      if (pilot.radius) pilot.pin()
+    }
+    if (field.matches('[data-mirror]')) {
+      stroke.mirror = field.value === '' ? null : Number(field.value)
+      refresh()
+    }
+    if (field.matches('[data-gradient]')) {
+      stroke.gradient = field.checked
+      refresh()
+    }
+    if (field.matches('[data-grid]'))
+      for (const { grid, plane } of grids)
+        grid.visible = field.value === plane || field.value === '三面'
     if (field.hasAttribute('data-history')) {
       history = field.checked
       last.x = NaN
@@ -411,6 +483,7 @@ export function flightView({
   root.oncontextmenu = (e) => e.preventDefault()
   root.onclick = (e) => {
     const b = e.target.closest('button')
+    if (b?.hasAttribute('data-pin')) return pin()
     if (b?.hasAttribute('data-exit')) return leave(false)
     if (b?.hasAttribute('data-finish')) return leave(true)
     if (b?.dataset.tab) return tools.sheet(b.dataset.tab)
@@ -430,6 +503,10 @@ export function flightView({
       ? e.code.slice(3).toLowerCase()
       : e.key.toLowerCase()
   function down(e) {
+    if (pilot.rear && e.key !== 'Escape') {
+      e.preventDefault()
+      return
+    }
     if (tools.precise(e)) {
       frame()
       return
@@ -456,6 +533,17 @@ export function flightView({
       return
     }
     if (e.altKey) return
+    if (k === 'r' || k === 'b') {
+      e.preventDefault()
+      if (e.repeat) return
+      if (k === 'b') pin()
+      else {
+        pilot.clear()
+        pilot.rear = true
+      }
+      frame()
+      return
+    }
     if (['h', 'k', 'f', 'm', 'l'].includes(k) || (k === 'u' && e.shiftKey)) {
       e.preventDefault()
       if (!e.repeat) {
@@ -491,6 +579,10 @@ export function flightView({
     frame()
   }
   function up(e) {
+    if (key(e) === 'r') {
+      pilot.rear = false
+      frame()
+    }
     if (pilot.keys.has(key(e))) {
       pilot.up(key(e), performance.now())
       frame()
@@ -507,6 +599,7 @@ export function flightView({
       lastSpeed = pilot.velocity
     }
     if (
+      rear === pilot.rear &&
       !dirty &&
       !moved &&
       orientation.equals(pilot.orientation) &&
@@ -539,9 +632,15 @@ export function flightView({
             .join('')
         : '暂无点线'
     }
+    rear = pilot.rear
+    eye.fov = settings.fov
+    if (document.activeElement !== el('[data-radius]'))
+      el('[data-radius]').value = pilot.radius
+    el('[data-direction]').value = pilot.constraint
     eye.aspect = aspect
     eye.position.copy(p)
     eye.quaternion.copy(pilot.orientation)
+    if (rear) eye.rotateY(Math.PI)
     orientation.copy(pilot.orientation)
     eye.updateProjectionMatrix()
     eye.updateMatrixWorld()
@@ -561,10 +660,17 @@ export function flightView({
       }
       info.querySelector('small').textContent = state
     } else info.querySelector('small').textContent = ''
-    const dir = pilot.forward()
+    const dir = eye.getWorldDirection(new Vector3())
     const predicted = tools.update(dir, nearest)
     map.draw(p, dir, stroke, nearest, pilot.path, predicted)
     el('.fp-position').textContent =
+      (rear
+        ? '回头观察 · '
+        : pilot.radius
+          ? '半径 ' + pilot.radius + ' mm · '
+          : pilot.constraint
+            ? '方向 ' + el('[data-direction]').selectedOptions[0].text + ' · '
+            : '') +
       axes.map((a, i) => a + ' ' + fmt(p.getComponent(i))).join('   ') +
       ' mm   ·   ' +
       cursor.step +
@@ -584,6 +690,10 @@ export function flightView({
     stop: () => pilot.clear(),
     dispose() {
       pilot.clear()
+      for (const { grid } of grids) {
+        grid.removeFromParent()
+        grid.dispose()
+      }
       tools.dispose()
       map.dispose()
       root.remove()

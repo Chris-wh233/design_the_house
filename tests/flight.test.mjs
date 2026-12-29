@@ -115,3 +115,48 @@ test('自由曲线按显示轨迹逐段检测，跨分块搜索', () => {
   m.curves = [s.definition(0, 1)]
   close(nearestIndex(m, curveIndex(m))(v(175, 20, 176)), v(175.5, 0, 175.5))
 })
+test('锁轴、平面转向和目标锁定相互切换', () => {
+  const f = make()
+  for (const mode of ['X', '-X', 'Y', '-Y', 'Z', '-Z']) {
+    f.constrain(mode)
+    f.rotate(1, 0, 90)
+    close(
+      f.forward(),
+      v().setComponent(
+        'XYZ'.indexOf(mode.at(-1)),
+        mode.startsWith('-') ? -1 : 1,
+      ),
+    )
+  }
+  f.constrain('pZ')
+  f.rotate(0, 1, 30)
+  assert.ok(Math.abs(f.forward().z) < 1e-8)
+  f.lock({ point: v(1, 2, 3) })
+  assert.equal(f.constraint, '')
+})
+test('恒定曲率左右四分之一圆、分帧、回撤恢复及关键点', () => {
+  for (const sign of [-1, 1])
+    for (const frames of [1, 60]) {
+      const f = make()
+      f.radius = sign * 100
+      for (let i = 0; i < frames; i++) f.travel((50 * Math.PI) / frames)
+      close(f.stroke.tip, v(-100 * sign, 0, -100))
+      close(f.forward(), v(-sign, 0, 0))
+      const n = f.stroke.samples.length
+      f.seek(0)
+      f.seek(1000)
+      assert.equal(f.stroke.pinned.size, n - 1)
+      close(f.stroke.tip, v(-100 * sign, 0, -100))
+    }
+})
+test('大量采样的镜像保持原轨迹，平面内不重复', () => {
+  const f = make()
+  f.stroke.mirror = 0
+  for (let i = 0; i < 19000; i++) f.travel(1)
+  assert.equal(f.stroke.reflected(), null)
+  f.stroke.mirror = 2
+  assert.equal(f.stroke.reflected().at(-1)[2], 19000)
+  assert.equal(f.stroke.tip.z, -19000)
+  f.stroke.clear()
+  assert.equal(f.stroke.mirror, null)
+})

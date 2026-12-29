@@ -289,7 +289,8 @@ export function studio(app, edit) {
                 : '已暂停') +
             ' · ' +
             stroke.samples.length +
-            ' 个采样点'
+            ' 个采样点' +
+            (stroke.mirror != null ? ' · 含镜像' : '')
   }
   function record(p) {
     if (!stroke.active) return
@@ -320,6 +321,16 @@ export function studio(app, edit) {
           m().version = 2
           m().curves ??= []
           m().curves.push(stroke.definition(a, b))
+          const samples = stroke.reflected()
+          if (samples) {
+            const start = confirmVertex(m(), V(samples[0]))
+            const end = confirmVertex(m(), V(samples.at(-1)))
+            m().curves.push({
+              ...stroke.definition(start, end),
+              samples,
+              pixelLengths: [...stroke.pixelLengths],
+            })
+          }
         })
       )
         return
