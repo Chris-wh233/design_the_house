@@ -1,3 +1,4 @@
+import { validMesh } from './sweep.js'
 import { pathFunction, splitStroke, validStroke } from './brushes/freehand.js'
 import { Vector3, QuadraticBezierCurve3 } from 'three'
 import { uid } from '../geometry.js'
@@ -123,6 +124,19 @@ export function splitCurve(m, c, id, t) {
   c.end = id
 }
 export function validCurves(m) {
+  let budget = 80000
+  for (const f of m.faces)
+    if (f.sweep !== undefined) {
+      if (
+        f.ids.length ||
+        f.sides !== undefined ||
+        f.corners !== undefined ||
+        !validMesh(f.sweep)
+      )
+        return false
+      budget -= f.sweep.vertices.length
+      if (budget < 0) return false
+    }
   if (m.curves === undefined)
     return m.version !== 2 && !m.faces.some((f) => f.sides !== undefined)
   if (m.version !== 2 || !Array.isArray(m.curves) || m.curves.length > 20000)

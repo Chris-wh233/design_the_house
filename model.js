@@ -128,6 +128,10 @@ export function contours(m) {
 // Validate the triangles that will actually reach WebGL, including float32
 // precision at large coordinates. Preserve original project arrays unchanged.
 export function triangles(m, face) {
+  if (face.sweep) {
+    const points = face.sweep.vertices.map(V)
+    return face.sweep.indices.map((i) => points[i])
+  }
   const result = tessellate(m, face)
   const a = new T.Vector3(),
     b = new T.Vector3(),
@@ -404,6 +408,8 @@ export function centred(m) {
 
 export function fitDraft(m, index) {
   let box = new T.Box3().setFromPoints(m.points.map(V))
+  for (const f of m.faces)
+    if (f.sweep) for (const p of f.sweep.vertices) box.expandByPoint(V(p))
   for (const c of m.curves ?? [])
     for (const p of index?.entries.get(c)?.points ?? samples(evaluate(m, c)))
       box.expandByPoint(p)

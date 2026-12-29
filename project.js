@@ -92,7 +92,7 @@ export function read(v) {
     ensure([undefined, 1, 2].includes(a.version) && validCurves(a))
     a.faces.forEach((f) =>
       ensure(
-        f.ids.length >= (f.sides ? 1 : 3) &&
+        (f.sweep ? f.ids.length === 0 : f.ids.length >= (f.sides ? 1 : 3)) &&
           f.ids.every(valid) &&
           (f.corners === undefined ||
             (Array.isArray(f.corners) &&

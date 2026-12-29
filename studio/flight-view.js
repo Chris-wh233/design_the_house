@@ -1,3 +1,5 @@
+import { helix } from './sweep.js'
+import { MAX_SAMPLES } from './brushes/freehand.js'
 import { flightPanels, flightTools } from './flight-tools.js'
 import { GridHelper, PerspectiveCamera, Vector3, Raycaster } from 'three'
 import { icon, toast } from '../ui.js'
@@ -330,6 +332,7 @@ export function flightView({
   settings,
   refresh,
   leave,
+  openSweep,
 }) {
   const { canvas, cam, ctrl } = s
   const eye = new PerspectiveCamera(75, cam.aspect, 0.05, 4000000)
@@ -366,11 +369,18 @@ export function flightView({
       <div class="fp-actions">
         <b>第一人称</b>
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
-        <button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
+        <button data-tab="coil">螺旋</button><button data-sweep>扫掠</button><button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
         <button data-tab="precision">精确 L</button><button data-tab="target">目标 F</button>
         <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button>
       </div>
       ${flightPanels}
+      <div class="fp-row" data-sheet="coil" hidden>
+      <label>轴向<select data-coil-axis><option>视线</option><option>X</option><option>Y</option><option>Z</option></select></label>
+      <label>半径 mm<input data-coil="radius" type="number" min=".1" max="60000" value="50" step="any" required></label>
+      <label>螺距 mm / 圈<input data-coil="pitch" type="number" min="-60000" max="60000" value="40" step="any" required></label>
+      <label>圈数<input data-coil="turns" type="number" min=".01" max="100" value="3" step="any" required></label>
+      <label><input data-left type="checkbox">反向旋转</label><button data-coil-add>从锚点追加</button>
+      </div>
       <div class="fp-row" data-sheet="assist" hidden>
       <label>方向<select data-direction><option value="">自由</option>${['X', 'Y', 'Z', '-X', '-Y', '-Z', 'pX', 'pY', 'pZ'].map((v, i) => '<option value="' + v + '">' + ['+X', '+Y', '+Z', '−X', '−Y', '−Z', 'YZ 面', 'XZ 面', 'XY 面'][i] + '</option>').join('')}</select></label>
       <label>半径 mm（正左负右）<input type="number" data-radius value="0" min="-60000" max="60000" step="any" required></label>
@@ -483,6 +493,41 @@ export function flightView({
   root.oncontextmenu = (e) => e.preventDefault()
   root.onclick = (e) => {
     const b = e.target.closest('button')
+    if (b?.hasAttribute('data-sweep')) {
+      pilot.clear()
+      focus()
+      return openSweep()
+    }
+    if (b?.hasAttribute('data-coil-add')) {
+      const params = { left: el('[data-left]').checked }
+      for (const field of root.querySelectorAll('[data-coil]')) {
+        if (!field.reportValidity()) return
+        params[field.dataset.coil] = field.valueAsNumber
+      }
+      const i = 'XYZ'.indexOf(el('[data-coil-axis]').value)
+      try {
+        const points = helix(
+          stroke.tip,
+          i < 0 ? pilot.forward() : new Vector3().setComponent(i, 1),
+          params,
+        )
+        if (points.length + stroke.samples.length > MAX_SAMPLES)
+          throw Error('轨迹采样超限')
+        pilot.clear()
+        pilot.constrain('')
+        pilot.pin()
+        for (const p of points) {
+          pilot.path.append(p, pixel)
+          pilot.pin()
+        }
+        cursor.locate(stroke.tip)
+        frame()
+        focus()
+      } catch (err) {
+        toast(err.message)
+      }
+      return
+    }
     if (b?.hasAttribute('data-pin')) return pin()
     if (b?.hasAttribute('data-exit')) return leave(false)
     if (b?.hasAttribute('data-finish')) return leave(true)

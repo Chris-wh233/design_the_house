@@ -812,6 +812,76 @@ with sync_playwright() as pw:
     assert draft()['curves'][-2:]==[a,b] and not errors,errors
     print('Rear view, grid, FOV, constraint, arc, pin, mirror, undo and reload OK')
     ctx.close()
+    # Fresh isolated profile for first-person keyboard and map controls.
+    ctx = browser.new_context(viewport={'width':1280, 'height':820})
+    ctx.route('**/*',serve)
+    page=ctx.new_page()
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.add_init_script('''window.writes=0
+        const set=Storage.prototype.setItem
+        Storage.prototype.setItem=function(...args){
+            window.writes++
+            return set.apply(this,args)
+        }''')
+    page.goto(url)
+    click('studio')
+    click('confirm:studio')
+    mouse,kb=page.mouse,page.keyboard
+    b=page.locator('canvas').bounding_box()
+    x,y=b['x']+b['width']/2,b['y']+b['height']/2
+    click('freehand')
+    for i,n in enumerate([100,300,200]):
+        field=page.locator('[data-coordinate]').nth(i)
+        field.fill(str(n))
+        field.press('Enter')
+    kb.press('Enter')
+    base=state()
+    click('flight')
+    page.locator('[data-tab=coil]').click()
+    page.locator('[data-coil-axis]').select_option('Y')
+    page.locator('[data-coil-add]').click()
+    assert state()==base
+    page.locator('[data-sweep]').click()
+    form=page.locator('#sweep-form')
+    form.locator('[data-key=a]').fill('120')
+    form.locator('button').click()
+    assert form.locator('[role=alert]').inner_text() and state()==base
+    form.locator('select').select_option('rect')
+    form.locator('[data-key=a]').fill('10')
+    form.locator('button').click()
+    assert not errors,errors
+    assert not form.is_visible(), form.inner_text()
+    generated=draft()
+    assert len(generated['faces'][0]['sweep']['vertices'])==193*4
+    assert len(generated['curves'][0]['samples'])==193
+    assert state()[0]==base[0]+1
+    kb.press('Control+z')
+    assert state()[1]==base[1]
+    kb.press('Control+y')
+    assert draft()==generated
+    with page.expect_download(timeout=15000) as glb:
+        click('glb')
+    check_glb(glb.value)
+    click('saveModel')
+    asset=data()['assets'][-1]
+    click('place:'+asset['id'])
+    mouse.move(x,y)
+    mouse.click(x,y)
+    assert data()['items'][-1]['asset']==asset['id']
+    with page.expect_download() as saved:
+        click('export')
+    sweep_project=data()
+    page.reload()
+    assert data()==sweep_project
+    click('studio')
+    click('newDraft')
+    page.locator('#import').set_input_files(saved.value.path())
+    page.wait_for_function("JSON.parse(localStorage['roomdraft.v1']).draft.curves?.[0]?.type==='freehand'")
+    assert data()==sweep_project
+
+    assert draft()==generated and not errors,errors
+    print('Helix, sweep rejection, solid, GLB, undo/redo and reload OK')
+    ctx.close()
     for failure in ['read','backup','invalid_curve','invalid_stroke']:
         raw = '  {broken fixture  '
         if failure == 'invalid_stroke':

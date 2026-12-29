@@ -1,3 +1,4 @@
+import { sweep } from './studio/sweep.js'
 import { flightView } from './studio/flight-view.js'
 import { turns } from './studio/flight.js'
 import { Rewind, rewindStroke } from './studio/rewind.js'
@@ -305,7 +306,7 @@ export function studio(app, edit) {
     }
     updateStroke()
   }
-  function confirmStroke() {
+  function confirmStroke(solid = null) {
     const p = initial()
     if (!stroke.active) {
       stroke.append(p, pixel(p))
@@ -321,8 +322,18 @@ export function studio(app, edit) {
           m().version = 2
           m().curves ??= []
           m().curves.push(stroke.definition(a, b))
-          const samples = stroke.reflected()
-          if (samples) {
+          if (solid) {
+            m().faces.push({ ids: [], color: col, sweep: solid })
+          }
+          const mirrored = stroke.reflected()
+          if (mirrored) {
+            const samples = mirrored
+            if (solid) {
+              const mesh = structuredClone(m().faces.at(-1).sweep)
+              for (const p of mesh.vertices) p[stroke.mirror] *= -1
+              mesh.indices.reverse()
+              m().faces.push({ ids: [], color: col, sweep: mesh })
+            }
             const start = confirmVertex(m(), V(samples[0]))
             const end = confirmVertex(m(), V(samples.at(-1)))
             m().curves.push({
@@ -415,12 +426,13 @@ export function studio(app, edit) {
       settings,
       refresh: updateStroke,
       leave: leaveFlight,
+      openSweep: () => sweepDialog(null),
     })
   }
-  function leaveFlight(commit) {
+  function leaveFlight(commit, solid = null) {
     flight.stop()
     if (commit) {
-      confirmStroke()
+      confirmStroke(solid)
       if (stroke.active) return
     }
     flight.dispose()
@@ -674,6 +686,7 @@ export function studio(app, edit) {
           ),
         ) +
         B('remove', 'Trash2', '移除曲线及关联面', 'line wide danger')
+    if (active) html += B('sweep', 'Layers', '沿曲线扫掠', 'line wide')
     if (mode === 'pick' && draft.curves?.some((c) => c.type !== 'freehand'))
       html += '<p>单击曲线内部以编辑控制点或经过点。</p>'
     if (vertex !== null) {
@@ -1109,6 +1122,81 @@ export function studio(app, edit) {
     preview()
     redraw()
   }
+  function sweepDialog(curve) {
+    modal(
+      '沿轨迹扫掠',
+      `<form id="sweep-form"><p>${curve ? '保留原曲线，生成独立网格。' : '完成当前整笔并生成网格，含已开启的镜像。'}闭合路径自动接缝，最多 801 个采样点。</p>
+    <label>截面<select name="profile"><option value="circle">圆形</option><option value="rect">矩形</option><option value="triangle">三角形</option><option value="quad">四边形</option></select></label>
+    ${pair(...['a', 'b', 'c', 'd'].map((k) => field(k, k, 10, 0.1, 12000, 0.1)))}
+    <label><input type="checkbox" name="caps" checked> 开放路径封口</label><p role="alert"></p>
+    <div class="actions"><button class="primary">确认扫掠</button></div></form>`,
+    )
+    const form = $('#sweep-form'),
+      kind = form.elements.profile
+    const inputs = ['a', 'b', 'c', 'd'].map((k) =>
+      form.querySelector('[data-key=' + k + ']'),
+    )
+    kind.onchange = () => {
+      const labels = {
+        circle: ['直径'],
+        rect: ['宽', '高'],
+        triangle: ['AB', 'BC', 'CA'],
+        quad: ['AB', 'BC', 'CD', 'DA'],
+      }[kind.value]
+      inputs.forEach((el, i) => {
+        el.disabled = i >= labels.length
+        el.required = !el.disabled
+        const label = el.closest('label')
+        label.hidden = el.disabled
+        label.style.display = el.disabled ? 'none' : ''
+        label.firstChild.textContent = labels[i] ?? ''
+      })
+    }
+    kind.onchange()
+    form.onsubmit = (e) => {
+      e.preventDefault()
+      try {
+        const sizes = inputs
+          .filter((el) => !el.disabled)
+          .map((el) => el.valueAsNumber)
+        const [a, b] = sizes,
+          caps = form.elements.caps.checked
+        const profile =
+          kind.value === 'circle'
+            ? Array.from({ length: 16 }, (_, i) => [
+                (Math.cos((i * Math.PI) / 8) * a) / 2,
+                (Math.sin((i * Math.PI) / 8) * a) / 2,
+              ])
+            : kind.value === 'rect'
+              ? polygonVertices([a, b, a, b])
+              : polygonVertices(sizes)
+        if (!profile) throw Error('截面边长无法闭合')
+        if (curve) {
+          const mesh = sweep(samples(evaluate(m(), curve)), profile, caps)
+          if (
+            !app.commit(() =>
+              m().faces.push({ ids: [], color: col, sweep: mesh }),
+            )
+          )
+            throw Error('网格过大')
+          redraw()
+        } else {
+          if (stroke.samples.length < 2) throw Error('请先绘制轨迹')
+          const draft = { points: [stroke.samples[0], stroke.samples.at(-1)] }
+          const solid = sweep(
+            samples(evaluate(draft, stroke.definition(0, 1))),
+            profile,
+            caps,
+          )
+          leaveFlight(true, solid)
+          if (stroke.active) throw Error('未能提交，请检查轨迹和网格大小')
+        }
+        $('dialog').close()
+      } catch (err) {
+        form.querySelector('[role=alert]').textContent = err.message
+      }
+    }
+  }
   function shape(k) {
     const polygon = k === 'quad' || k === 'triangle'
     const flat = polygon || k === 'circle'
@@ -1223,6 +1311,8 @@ export function studio(app, edit) {
         fit()
         focusCanvas()
         return
+      case 'sweep':
+        return sweepDialog(m().curves.find((c) => c.id === editing))
       case 'flight':
         return enterFlight()
       case 'glb':

@@ -21,6 +21,8 @@ const sources = [
   'studio/curves.js',
   'studio/brushes/freehand.js',
   'studio/rewind.js',
+  'studio/sweep.js',
+  'tests/sweep.test.mjs',
   'studio/flight.js',
   'studio/flight-nav.js',
   'studio/flight-tools.js',
