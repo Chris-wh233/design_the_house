@@ -15,6 +15,8 @@ const sources = [
   'studio/snap.js',
   'studio/curves.js',
   'studio/brushes/freehand.js',
+  'studio/rewind.js',
+  'tests/rewind.test.mjs',
   'tests/freehand.test.mjs',
   'tests/curves.test.mjs',
   'studio/topology.js',

@@ -70,6 +70,66 @@ with sync_playwright() as pw:
         mouse.move(x+dx+sx,y+dy+sy,steps=4)
         mouse.up(button=button)
     before = state()
+    # A pure camera-depth step has almost zero screen displacement.
+    import math
+    kb.press('3')
+    locate(0,0)
+    origin=coords()
+    kb.press('w')
+    depth=coords()
+    drag(15,25,65,-40,'right')
+    mouse.wheel(0,180)
+    page.wait_for_timeout(250)
+    assert coords()==depth
+    kb.press('u')
+    trimmed=coords()
+    assert trimmed!=depth and state()==before
+    kb.press('d')
+    kb.press('Enter')
+    rewound=draft()['curves'][0]
+    pts=rewound['samples']
+    assert len(pts)==3 and state()[0]==before[0]+1
+    assert abs(math.dist(pts[0],pts[1])-(100-rewound['pixelLengths'][1]))<1e-6
+    assert abs(math.dist(pts[1],pts[2])-100)<1e-6
+    committed=state()
+    kb.press('u')
+    assert state()==committed
+    kb.press('Control+z')
+    assert draft()==old['draft']
+    kb.press('Control+y')
+    assert draft()['curves'][0]==rewound
+    kb.press('Control+z')
+    before=state()
+    locate(0,0)
+    origin=coords()
+    drag(-100,0,240,0)
+    end=coords()
+    kb.down('u')
+    page.wait_for_timeout(530)
+    kb.up('u')
+    stopped=coords()
+    assert stopped!=end and stopped!=origin
+    page.wait_for_timeout(280)
+    assert stopped==coords() and '已暂停' in status.inner_text()
+    kb.down('u')
+    page.wait_for_timeout(370)
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    paused=coords()
+    page.wait_for_timeout(250)
+    kb.up('u')
+    assert paused==coords() and state()==before
+    kb.press('Escape')
+    kb.press('1')
+    locate(0,0)
+    origin=coords()
+    kb.press('w')
+    kb.press('u')
+    assert coords()==origin and '1 个采样点' in status.inner_text()
+    kb.press('u')
+    assert coords()==origin and state()==before
+    kb.press('Escape')
+    kb.press('2')
+    print('U depth, orbit/zoom, branch, hold/release, blur, origin, undo isolation OK')
     locate(-90,0)
     drag(100,80,48,-32)
     assert '已暂停' in status.inner_text()

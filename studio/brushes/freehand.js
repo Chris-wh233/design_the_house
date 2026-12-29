@@ -190,7 +190,7 @@ export function strokeOverlay(world) {
     link.visible = !!stroke.pending
     const attr = path.geometry.attributes.position
     const from =
-      strength === stroke.smoothing && count <= n ? Math.max(0, count - 2) : 0
+      strength === stroke.smoothing ? Math.max(0, Math.min(count, n) - 2) : 0
     for (let i = from; i < n; i++) {
       const p = smooth(stroke.samples, i, stroke.smoothing, stroke.pinned)
       attr.setXYZ(i, p.x, p.y, p.z)

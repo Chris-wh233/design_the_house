@@ -1,3 +1,4 @@
+import { Rewind, rewindStroke } from './studio/rewind.js'
 import {
   Stroke,
   MAX_SAMPLES,
@@ -197,6 +198,14 @@ export function studio(app, edit) {
   const initial = () =>
     cursor.undock(cam, ctrl.target, canvas.clientWidth, canvas.clientHeight)
   const pixel = (p) => pixelSize(cam, p, canvas.clientHeight)
+  const rewind = new Rewind((pixels) => {
+    rewindStroke(stroke, pixels)
+    cursor.locate(stroke.tip)
+    changed()
+    updateStroke()
+    return stroke.samples.length > 1
+  })
+  const isRewind = (e) => e.code === 'KeyU' || e.key?.toLowerCase() === 'u'
   function updateStroke() {
     displayStroke(stroke, stroke.pending ? pixel(stroke.pending) : 1)
     if (mode !== 'freehand') return
@@ -206,7 +215,11 @@ export function studio(app, edit) {
         ? '等待起点'
         : stroke.pending
           ? '临时连接 · Esc 取消定位'
-          : (dragging || motion.active ? '记录中' : '已暂停') +
+          : (rewind.active && stroke.samples.length > 1
+              ? '回撤中'
+              : dragging || motion.active
+                ? '记录中'
+                : '已暂停') +
             ' · ' +
             stroke.samples.length +
             ' 个采样点'
@@ -299,6 +312,7 @@ export function studio(app, edit) {
     },
   })
   const stopInput = () => {
+    rewind.stop()
     dragging = false
     clearHover()
     motion.clear()
@@ -308,6 +322,10 @@ export function studio(app, edit) {
     if (stroke.active) updateStroke()
   }
   const releaseInput = (e) => {
+    if (isRewind(e) && rewind.active) {
+      rewind.up(performance.now())
+      updateStroke()
+    }
     if (e.key === 'Alt' && pointer) hover(pointer, false)
     const k = movementKey(e)
     if (k) {
@@ -336,10 +354,15 @@ export function studio(app, edit) {
       document.activeElement?.matches(
         'input,textarea,select,[contenteditable=true]',
       )
-    )
+    ) {
       motion.clear()
+      if (rewind.active) {
+        rewind.stop()
+        updateStroke()
+      }
+    } else if (rewind.active) rewind.tick(performance.now())
     else motion.tick(performance.now())
-    overlay.render(motion.active, model)
+    overlay.render(motion.active || rewind.active, model)
   }
   function fit() {
     let { v, span } = fitDraft(m())
@@ -446,7 +469,7 @@ export function studio(app, edit) {
                 : '单击定位 · Enter / 双击落笔'
     if (mode === 'freehand')
       hh = stroke.active
-        ? '拖动或按键续画 · Enter / 双击完成'
+        ? '拖动或按键续画 · U 回撤 · Enter / 双击完成'
         : 'Enter / 双击确认自由曲线起点'
     $('#hint').innerHTML =
       `<div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''} · 右键旋转</div>`
@@ -518,7 +541,21 @@ export function studio(app, edit) {
               '</option>',
           )
           .join('') +
-        '</select></label><p>确认起点后，左拖或按方向键组续画，松开暂停。单击预览虚线，继续绘制会接入该位置。Esc 先取消定位，再取消整条。Enter 或双击完成。</p>'
+        '</select></label><details><summary>按住 U 回撤速度（像素/秒）</summary>' +
+        pair(
+          ...rewind.rates.map((v, i) =>
+            field(
+              'rewind' + i,
+              ['0.25–0.8 秒', '0.8–2 秒', '2 秒后'][i],
+              v,
+              1,
+              5000,
+              1,
+              '',
+            ),
+          ),
+        ) +
+        '</details><p>轻按 U 沿原轨迹回退一个等效像素，长按加速，松开即停。确认起点后，左拖或按方向键组续画，松开暂停。单击预览虚线，继续绘制会接入该位置。Esc 先取消定位，再取消整条。Enter 或双击完成。</p>'
     if (['curve', 'arc', 'line3', 'endpoint', 'freehand'].includes(mode))
       html +=
         section('绘制平面') +
@@ -696,6 +733,7 @@ export function studio(app, edit) {
     if (options.length && innerWidth <= 760) document.body.classList.add('open')
   }
   function confirm() {
+    rewind.stop()
     gesture.cancel()
     motion.clear()
     if (mode === 'freehand') {
@@ -755,6 +793,10 @@ export function studio(app, edit) {
     return true
   }
   canvas.addEventListener('pointerdown', (e) => {
+    if (e.button === 0 && rewind.active) {
+      rewind.stop()
+      updateStroke()
+    }
     if (e.button !== 0) {
       if (stroke.active) {
         mouse = null
@@ -973,6 +1015,7 @@ export function studio(app, edit) {
         return
       }
       default:
+        rewind.stop()
         stroke.clear()
         dragging = false
         updateStroke()
@@ -987,6 +1030,11 @@ export function studio(app, edit) {
     focusCanvas()
   }
   function input(k, v) {
+    if (/^rewind[012]$/.test(k)) {
+      rewind.rates[+k.at(-1)] = v
+      focusCanvas()
+      return
+    }
     if (k === 'smooth') {
       stroke.smoothing = Number(v)
       updateStroke()
@@ -1047,8 +1095,20 @@ export function studio(app, edit) {
         )
       )
         return
+      if (isRewind(e) && stroke.active) {
+        e.preventDefault()
+        if (!e.repeat) {
+          stopInput()
+          rewind.down(performance.now())
+        }
+        return
+      }
       const k = movementKey(e)
       if (k) {
+        if (rewind.active) {
+          e.preventDefault()
+          return
+        }
         e.preventDefault()
         if (!e.repeat) motion.down(k, e.shiftKey, performance.now())
         return
