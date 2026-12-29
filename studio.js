@@ -488,7 +488,7 @@ export function studio(app, edit) {
         ? '拖动或按键续画 · U 回撤 · Enter / 双击完成'
         : 'Enter / 双击确认自由曲线起点'
     $('#hint').innerHTML =
-      `<div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''} · 右键旋转</div>`
+      `<div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''} · Shift+左拖或右拖旋转</div>`
     let draft = m(),
       n = options[choice]?.ids.length,
       f = draft.faces[selected]
@@ -602,7 +602,7 @@ export function studio(app, edit) {
           : '') +
         (mode === 'freehand'
           ? ''
-          : `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'arc' ? '依次确认起点、经过点和终点。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。X/Y/Z 锁定世界轴，再按解除。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`)
+          : `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'arc' ? '依次确认起点、经过点和终点。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。X/Y/Z 锁定世界轴，再按解除。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，Shift+左拖或右拖旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`)
     html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !ready)}</div>`
     panel(
       html,
@@ -815,14 +815,36 @@ export function studio(app, edit) {
     changed()
     return true
   }
+  // TrackballControls reads the button mapping on pointerdown, before drawing.
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      const rotate = e.button === 0 && e.shiftKey
+      ctrl.mouseButtons.LEFT = rotate ? ctrl.mouseButtons.RIGHT : null
+      if (rotate || e.button === 2) {
+        e.preventDefault()
+        focusCanvas()
+      }
+    },
+    true,
+  )
+  canvas.addEventListener('keydown', (e) => {
+    if (
+      ['BrowserBack', 'BrowserForward'].includes(e.key) ||
+      (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) ||
+      (e.metaKey && ['[', ']'].includes(e.key))
+    )
+      e.preventDefault()
+  })
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button === 0 && rewind.active) {
       rewind.stop()
       updateStroke()
     }
-    if (e.button !== 0) {
+    if (e.button !== 0 || e.shiftKey) {
+      validClick = false
+      mouse = null
       if (stroke.active) {
-        mouse = null
         dragging = false
         updateStroke()
       }

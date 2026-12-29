@@ -144,7 +144,15 @@ with sync_playwright() as pw:
     tip=coords()
     page.wait_for_timeout(300)
     assert tip==coords() and '已暂停' in status.inner_text()
-    drag(40,50,80,45,'right')
+    canvas.focus()
+    assert canvas.evaluate('''el => ['ArrowLeft','ArrowRight'].every(key =>
+        !el.dispatchEvent(new KeyboardEvent('keydown',{key,altKey:true,bubbles:true,cancelable:true})))''')
+    image = canvas.screenshot()
+    kb.down('Shift')
+    drag(40,50,80,45)
+    kb.up('Shift')
+    page.wait_for_timeout(250)
+    assert canvas.screenshot()!=image and state()==before
     assert tip==coords()
     drag(-180,30,32,24)
     tip=coords()
