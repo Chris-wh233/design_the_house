@@ -1,3 +1,4 @@
+import { pathFunction, splitStroke, validStroke } from './brushes/freehand.js'
 import { Vector3, QuadraticBezierCurve3 } from 'three'
 import { uid } from '../geometry.js'
 const vec = (p) => new Vector3(...p)
@@ -47,6 +48,7 @@ export function evaluator(type, a, b, c) {
             .addScaledVector(y, Math.sin(angle * t))
 }
 export function evaluate(m, c) {
+  if (c.type === 'freehand') return pathFunction(m, c)
   return evaluator(
     c.type,
     vec(m.points[c.start]),
@@ -55,6 +57,7 @@ export function evaluate(m, c) {
   )
 }
 export function samples(fn) {
+  if (fn.path) return fn.path.slice()
   return Array.from({ length: STEPS + 1 }, (_, i) => fn(i / STEPS))
 }
 export function addCurve(m, type, start, end, control) {
@@ -90,12 +93,18 @@ export function closest(fn, cost) {
   return t
 }
 export function splitCurve(m, c, id, t) {
-  const fn = evaluate(m, c),
-    b = vec(c.control)
-  const left = c.type === 'arc' ? fn(t / 2) : vec(m.points[c.start]).lerp(b, t)
-  const right =
-    c.type === 'arc' ? fn((1 + t) / 2) : b.lerp(vec(m.points[c.end]), t)
-  const next = addCurve(m, c.type, id, c.end, right)
+  const fn = evaluate(m, c)
+  let next
+  if (fn.path) next = splitStroke(m, c, id, t, fn)
+  else {
+    const b = vec(c.control)
+    const left =
+      c.type === 'arc' ? fn(t / 2) : vec(m.points[c.start]).lerp(b, t)
+    const right =
+      c.type === 'arc' ? fn((1 + t) / 2) : b.lerp(vec(m.points[c.end]), t)
+    next = addCurve(m, c.type, id, c.end, right)
+    c.control = left.toArray()
+  }
   for (const f of m.faces) {
     const i = f.sides?.indexOf(c.id) ?? -1
     if (i < 0) continue
@@ -104,7 +113,6 @@ export function splitCurve(m, c, id, t) {
     f.sides.splice(i, 1, ...order)
   }
   c.end = id
-  c.control = left.toArray()
 }
 export function validCurves(m) {
   if (m.curves === undefined)
@@ -119,10 +127,12 @@ export function validCurves(m) {
       !c.id ||
       map.has(c.id) ||
       ![c.start, c.end].every((i) => Number.isInteger(i) && m.points[i]) ||
-      !Array.isArray(c.control) ||
-      c.control.length !== 3 ||
-      !c.control.every((v) => Number.isFinite(v) && Math.abs(v) <= 1e6) ||
-      !evaluate(m, c)
+      (c.type === 'freehand'
+        ? !validStroke(c)
+        : !Array.isArray(c.control) ||
+          c.control.length !== 3 ||
+          !c.control.every((v) => Number.isFinite(v) && Math.abs(v) <= 1e6) ||
+          !evaluate(m, c))
     )
       return false
     map.set(c.id, c)

@@ -1,3 +1,4 @@
+import { nearestPath } from './brushes/freehand.js'
 import { evaluate, closest, splitCurve } from './curves.js'
 import { Vector3 } from 'three'
 
@@ -35,7 +36,9 @@ export function confirmVertex(m, p, splitOnly = false) {
   for (const c of m.curves ?? []) {
     if (c.start === id || c.end === id) continue
     const fn = evaluate(m, c)
-    const t = closest(fn, (q) => position.distanceToSquared(q))
+    const t = fn.path
+      ? nearestPath(fn.path, position)
+      : closest(fn, (q) => position.distanceToSquared(q))
     if (t > 0 && t < 1 && fn(t).distanceTo(position) <= EPS) cuts.push([c, t])
   }
   if (!cuts.length && !splits.size && splitOnly) return id

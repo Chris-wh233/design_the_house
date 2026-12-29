@@ -14,6 +14,8 @@ const sources = [
   'studio/anchor.js',
   'studio/snap.js',
   'studio/curves.js',
+  'studio/brushes/freehand.js',
+  'tests/freehand.test.mjs',
   'tests/curves.test.mjs',
   'studio/topology.js',
   'tests/topology.test.mjs',

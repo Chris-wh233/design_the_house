@@ -88,7 +88,13 @@ export function contours(m) {
     )
   const seen = new Set(m.faces.filter((f) => f.sides).map(signature))
   for (const c of m.curves.slice().reverse()) {
+    if (c.start === c.end) {
+      const f = { ids: [c.start], sides: [c.id] }
+      if (!seen.has(signature(f)) && triangles(m, f).length) options.push(f)
+      continue
+    }
     for (const [first, side] of adj[c.start]) {
+      if (first === c.start) continue
       if (side === c.id) continue
       const queue = [first],
         prev = new Map([[first, [c.start, side]]])

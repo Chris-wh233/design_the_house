@@ -1,3 +1,4 @@
+import { nearestPath } from './brushes/freehand.js'
 import { evaluate, closest } from './curves.js'
 import { Vector2, Vector3 } from 'three'
 import { intersection, EPS } from './topology.js'
@@ -75,7 +76,9 @@ export function candidatesAt(m, cam, w, h, x, y) {
   for (const c of m.curves ?? []) {
     const fn = evaluate(m, c)
     add(2, fn(0.5), c.id, [], c, 0.5)
-    const t = closest(fn, (p) => mouse.distanceToSquared(project(p).screen))
+    const t = fn.path
+      ? nearestPath(fn.path, mouse, project, cam)
+      : closest(fn, (p) => mouse.distanceToSquared(project(p).screen))
     const p = fn(t)
     add(3, p, c.id, [], c, t)
     if (mouse.distanceTo(project(p).screen) > 10 + 1e-8) continue

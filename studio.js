@@ -1,4 +1,11 @@
 import {
+  Stroke,
+  MAX_SAMPLES,
+  pixelSize,
+  dragPoint,
+  strokeOverlay,
+} from './studio/brushes/freehand.js'
+import {
   addCurve,
   constrain,
   evaluate,
@@ -49,6 +56,9 @@ export function studio(app, edit) {
   let s = scene(true)
   if (!s) return unavailable(app)
   let { canvas, world, cam, ctrl, cast } = s
+  const stroke = new Stroke(),
+    displayStroke = strokeOverlay(world)
+  let dragging = false
   let axis = null,
     editing = null,
     mode = 'line3',
@@ -96,7 +106,10 @@ export function studio(app, edit) {
       transparent: true,
     }),
   )
-  const buffer = new T.BufferAttribute(new Float32Array((STEPS + 1) * 6), 3)
+  const buffer = new T.BufferAttribute(
+    new Float32Array((MAX_SAMPLES + 1) * 6),
+    3,
+  )
   highlight.geometry.setAttribute('position', buffer)
   highlight.frustumCulled = false
   highlight.renderOrder = 6
@@ -121,7 +134,12 @@ export function studio(app, edit) {
     ring.style.left = ((1 + q.x) * canvas.clientWidth) / 2 + 'px'
     ring.style.top = ((1 - q.y) * canvas.clientHeight) / 2 + 'px'
     ring.textContent =
-      ['端点', '交点', '中点', hit.curve ? '曲线' : '线段'][hit.rank] +
+      [
+        stroke.active && hit.id === m().points.length ? '起点' : '端点',
+        '交点',
+        '中点',
+        hit.curve ? '曲线' : '线段',
+      ][hit.rank] +
       (hits.length > 1 ? ' ' + (index + 1) + '/' + hits.length : '')
     if (highlight.visible) {
       const pts = hit.edges.flatMap((k) =>
@@ -144,7 +162,9 @@ export function studio(app, edit) {
     hits =
       snap && !disabled
         ? candidatesAt(
-            m(),
+            stroke.active
+              ? { ...m(), points: [...m().points, stroke.samples[0]] }
+              : m(),
             cam,
             b.width,
             b.height,
@@ -176,6 +196,59 @@ export function studio(app, edit) {
   const drawing = () => ['line3', 'curve', 'arc'].includes(mode)
   const initial = () =>
     cursor.undock(cam, ctrl.target, canvas.clientWidth, canvas.clientHeight)
+  const pixel = (p) => pixelSize(cam, p, canvas.clientHeight)
+  function updateStroke() {
+    displayStroke(stroke, stroke.pending ? pixel(stroke.pending) : 1)
+    if (mode !== 'freehand') return
+    const label = $('[data-stroke]')
+    if (label)
+      label.textContent = !stroke.active
+        ? '等待起点'
+        : stroke.pending
+          ? '临时连接 · Esc 取消定位'
+          : (dragging || motion.active ? '记录中' : '已暂停') +
+            ' · ' +
+            stroke.samples.length +
+            ' 个采样点'
+  }
+  function record(p) {
+    if (!stroke.active) return
+    if (
+      !stroke.connect(pixel(stroke.pending || p)) ||
+      !stroke.append(p, pixel(p))
+    ) {
+      motion.clear()
+      cursor.locate(stroke.tip)
+      stroke.pending = null
+      toast('已达单条轨迹采样上限，请确认或取消')
+    }
+    updateStroke()
+  }
+  function confirmStroke() {
+    const p = initial()
+    if (!stroke.active) {
+      stroke.append(p, pixel(p))
+      menu()
+    } else {
+      if (!stroke.connect(pixel(p)))
+        return toast('采样已满，按 Esc 取消临时定位')
+      if (stroke.samples.length < 2) return toast('请拖动或按键绘制轨迹')
+      if (
+        !app.commit(() => {
+          const a = confirmVertex(m(), V(stroke.samples[0]))
+          const b = confirmVertex(m(), stroke.tip)
+          m().version = 2
+          m().curves ??= []
+          m().curves.push(stroke.definition(a, b))
+        })
+      )
+        return
+      stroke.clear()
+      redraw()
+    }
+    updateStroke()
+    overlay.updateFields()
+  }
   const changed = () => {
     if (axis && start && cursor.position) {
       const p = constrain(start, cursor.position, axis)
@@ -190,7 +263,10 @@ export function studio(app, edit) {
     const delta = cameraDirection(cam, keys, shift).multiplyScalar(
       seconds === null ? cursor.step : seconds * cursor.speed,
     )
-    if (delta.lengthSq() && cursor.move(delta, initial())) changed()
+    if (delta.lengthSq() && cursor.move(delta, initial())) {
+      record(cursor.position)
+      changed()
+    }
   })
   const overlay = anchorOverlay({
     stage: $('#stage'),
@@ -203,7 +279,13 @@ export function studio(app, edit) {
       gesture.cancel()
       const p = initial()
       p.setComponent(i, value)
-      if (cursor.locate(p)) changed()
+      if (cursor.locate(p)) {
+        if (stroke.active) {
+          stroke.locate(p)
+          updateStroke()
+        }
+        changed()
+      }
     },
     onPrecision(i) {
       gesture.cancel()
@@ -217,17 +299,21 @@ export function studio(app, edit) {
     },
   })
   const stopInput = () => {
+    dragging = false
     clearHover()
     motion.clear()
     gesture.cancel()
     mouse = null
     validClick = false
+    if (stroke.active) updateStroke()
   }
   const releaseInput = (e) => {
     if (e.key === 'Alt' && pointer) hover(pointer, false)
     const k = movementKey(e)
-    if (k) motion.up(k, e.shiftKey, performance.now())
-    else if (e.key === 'Shift') motion.setShift(e.shiftKey, performance.now())
+    if (k) {
+      motion.up(k, e.shiftKey, performance.now())
+      if (stroke.active) updateStroke()
+    } else if (e.key === 'Shift') motion.setShift(e.shiftKey, performance.now())
   }
   const focusChanged = (e) => {
     if (e.target !== canvas) stopInput()
@@ -266,6 +352,8 @@ export function studio(app, edit) {
     ctrl.update()
   }
   function reset() {
+    stroke.clear()
+    updateStroke()
     axis = editing = start = control = vertex = selected = null
     origin = null
     cursor.reset()
@@ -327,6 +415,7 @@ export function studio(app, edit) {
         ['line3', 'PenLine', '直线'],
         ['arc', 'Spline', '圆弧'],
         ['curve', 'Spline', '贝塞尔'],
+        ['freehand', 'SquarePen', '自由'],
         ['paint', 'PaintBucket', '上色'],
         null,
         ['cube', 'Box', '方体'],
@@ -355,6 +444,10 @@ export function studio(app, edit) {
               : start
                 ? '定位续画 · Enter / 双击确认 · Esc 收笔'
                 : '单击定位 · Enter / 双击落笔'
+    if (mode === 'freehand')
+      hh = stroke.active
+        ? '拖动或按键续画 · Enter / 双击完成'
+        : 'Enter / 双击确认自由曲线起点'
     $('#hint').innerHTML =
       `<div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''} · 右键旋转</div>`
     let draft = m(),
@@ -364,7 +457,14 @@ export function studio(app, edit) {
     if (n)
       html += `<div class="tip" style="margin-top:16px">闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 && !options[choice].sides ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
     const active = draft.curves?.find((c) => c.id === editing)
-    if (active)
+    if (active?.type === 'freehand')
+      html +=
+        section('自由曲线') +
+        '<p>' +
+        active.samples.length +
+        ' 个原始采样点</p>' +
+        B('remove', 'Trash2', '移除曲线及关联面', 'line wide danger')
+    else if (active)
       html +=
         section(active.type === 'arc' ? '圆弧经过点' : '贝塞尔控制点') +
         pair(
@@ -374,7 +474,7 @@ export function studio(app, edit) {
           ),
         ) +
         B('remove', 'Trash2', '移除曲线及关联面', 'line wide danger')
-    if (mode === 'pick' && draft.curves?.length)
+    if (mode === 'pick' && draft.curves?.some((c) => c.type !== 'freehand'))
       html += '<p>单击曲线内部以编辑控制点或经过点。</p>'
     if (vertex !== null) {
       let p = draft.points[vertex]
@@ -398,7 +498,28 @@ export function studio(app, edit) {
       section('表面颜色', `<small>${col.toUpperCase()}</small>`) +
       swatches(colors, col) +
       `<input data-key="tint" type="color" aria-label="自定义颜色" value="${col}" style="margin-top:8px;height:29px">`
-    if (['curve', 'arc', 'line3', 'endpoint'].includes(mode))
+    if (mode === 'freehand')
+      html +=
+        section('自由绘制') +
+        '<div class="tip" data-stroke></div><label>轨迹处理<select data-key="smooth">' +
+        [
+          [0, '原始轨迹'],
+          [0.3, '轻度平滑'],
+          [0.65, '中度平滑'],
+        ]
+          .map(
+            ([v, l]) =>
+              '<option value="' +
+              v +
+              '" ' +
+              (v === stroke.smoothing ? 'selected' : '') +
+              '>' +
+              l +
+              '</option>',
+          )
+          .join('') +
+        '</select></label><p>确认起点后，左拖或按方向键组续画，松开暂停。单击预览虚线，继续绘制会接入该位置。Esc 先取消定位，再取消整条。Enter 或双击完成。</p>'
+    if (['curve', 'arc', 'line3', 'endpoint', 'freehand'].includes(mode))
       html +=
         section('绘制平面') +
         `<select data-key="plane" aria-label="绘制平面">${[
@@ -418,7 +539,9 @@ export function studio(app, edit) {
               B('loop', 'Pentagon', '闭合', 'line'),
             )
           : '') +
-        `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'arc' ? '依次确认起点、经过点和终点。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。X/Y/Z 锁定世界轴，再按解除。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`
+        (mode === 'freehand'
+          ? ''
+          : `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'arc' ? '依次确认起点、经过点和终点。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。X/Y/Z 锁定世界轴，再按解除。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，右键旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`)
     html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !draft.faces.length)}</div>`
     panel(
       html,
@@ -432,6 +555,7 @@ export function studio(app, edit) {
       ),
     )
     app.history()
+    if (mode === 'freehand') updateStroke()
   }
   function location(e) {
     const hit = hover(e)
@@ -473,7 +597,7 @@ export function studio(app, edit) {
   function preview() {
     const p = cursor.position
     const active = m().curves?.find((c) => c.id === editing)
-    const mark = active ? V(active.control) : control
+    const mark = active?.control ? V(active.control) : control
     helpers.visible = handle.visible = !!mark
     if (mark) {
       handle.position.copy(mark)
@@ -574,6 +698,11 @@ export function studio(app, edit) {
   function confirm() {
     gesture.cancel()
     motion.clear()
+    if (mode === 'freehand') {
+      dragging = false
+      mouse = null
+      return confirmStroke()
+    }
     if (mode === 'endpoint') {
       const p = initial()
       app.commit(() => confirmVertex(m(), p))
@@ -591,6 +720,10 @@ export function studio(app, edit) {
     const target = location(e)
     if (!target || !cursor.locate(target.position, target.snapTarget))
       return false
+    if (stroke.active) {
+      stroke.locate(cursor.position)
+      updateStroke()
+    }
     if (mode === 'pick' || mode === 'paint') {
       let j = null
       if (mode === 'pick') {
@@ -623,16 +756,45 @@ export function studio(app, edit) {
   }
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) {
+      if (stroke.active) {
+        mouse = null
+        dragging = false
+        updateStroke()
+      }
       gesture.cancel()
       return
     }
     focusCanvas()
     motion.clear()
     validClick = false
+    dragging = false
     mouse = [e.clientX, e.clientY]
   })
   canvas.addEventListener('pointermove', (e) => {
     gesture.moved(e.clientX, e.clientY)
+    if (stroke.active && mouse && e.buttons === 1) {
+      const dx = e.clientX - mouse[0],
+        dy = e.clientY - mouse[1]
+      if (!dragging && Math.hypot(dx, dy) <= 5) return
+      dragging = true
+      gesture.cancel()
+      clearHover()
+      mouse = [e.clientX, e.clientY]
+      const p = dragPoint(
+        cam,
+        plane,
+        cursor.position,
+        dx,
+        dy,
+        canvas.clientWidth,
+        canvas.clientHeight,
+      )
+      if (p && cursor.locate(p)) {
+        record(p)
+        changed()
+      }
+      return
+    }
     if (e.buttons) {
       if (mouse && Math.hypot(mouse[0] - e.clientX, mouse[1] - e.clientY) > 5)
         mouse = null
@@ -642,6 +804,13 @@ export function studio(app, edit) {
     hover(e)
   })
   canvas.addEventListener('pointerup', (e) => {
+    if (dragging) {
+      dragging = false
+      mouse = null
+      validClick = false
+      updateStroke()
+      return
+    }
     validClick =
       e.button === 0 &&
       !!mouse &&
@@ -804,6 +973,9 @@ export function studio(app, edit) {
         return
       }
       default:
+        stroke.clear()
+        dragging = false
+        updateStroke()
         if (k !== 'end') mode = k
         axis = editing = start = control = selected = vertex = null
         origin = null
@@ -815,6 +987,12 @@ export function studio(app, edit) {
     focusCanvas()
   }
   function input(k, v) {
+    if (k === 'smooth') {
+      stroke.smoothing = Number(v)
+      updateStroke()
+      focusCanvas()
+      return
+    }
     if (/^control[012]$/.test(k) && editing) {
       if (Number.isFinite(v))
         app.commit(() => {
@@ -826,6 +1004,7 @@ export function studio(app, edit) {
     if (k === 'name' && v) app.commit(() => (m().name = v))
     if (k === 'plane') {
       plane = v
+      focusCanvas()
       gesture.cancel()
     }
     if (k === 'tint') {
@@ -897,6 +1076,13 @@ export function studio(app, edit) {
       }
       if (e.key === 'Escape') {
         stopInput()
+        if (stroke.pending) {
+          cursor.locate(stroke.tip)
+          stroke.pending = null
+          updateStroke()
+          changed()
+          return
+        }
         action('end')
       }
       if (e.key === 'Delete') remove()

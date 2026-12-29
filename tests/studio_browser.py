@@ -60,6 +60,105 @@ with sync_playwright() as pw:
         mouse.click(x+dx, y+dy)
         kb.press('Enter')
 
+    click('freehand')
+    status = page.locator('[data-stroke]')
+    def coords():
+        return page.locator('[data-coordinate]').evaluate_all('es=>es.map(e=>+e.value)')
+    def drag(dx,dy,sx,sy,button='left'):
+        mouse.move(x+dx,y+dy)
+        mouse.down(button=button)
+        mouse.move(x+dx+sx,y+dy+sy,steps=4)
+        mouse.up(button=button)
+    before = state()
+    locate(-90,0)
+    drag(100,80,48,-32)
+    assert '已暂停' in status.inner_text()
+    last = coords()
+    kb.press('w')
+    assert last != coords()
+    tip=coords()
+    page.wait_for_timeout(300)
+    assert tip==coords() and '已暂停' in status.inner_text()
+    drag(40,50,80,45,'right')
+    assert tip==coords()
+    drag(-180,30,32,24)
+    tip=coords()
+    assert state()==before
+    mouse.click(x+180,y+50)
+    assert '临时连接' in status.inner_text() and coords()!=tip
+    kb.press('Escape')
+    assert tip==coords() and '已暂停' in status.inner_text()
+    kb.press('Space')
+    mouse.click(x+150,y+60)
+    assert state()==before
+    kb.press('Enter')
+    saved_free=draft()
+    free=saved_free['curves'][0]
+    assert free['type']=='freehand' and len(saved_free['points'])==2
+    assert state()[0]==before[0]+1
+    assert len(free['samples'])==12 and len(free['pixelLengths'])==12,free
+    assert free['pinned']==[10,11]
+    import math
+    lengths=[math.dist(a,b) for a,b in zip(free['samples'],free['samples'][1:])]
+    assert abs(lengths[4]-10)<1e-6 and abs(lengths[9]-10)<1e-6
+    assert abs(lengths[0]/free['pixelLengths'][1]-math.hypot(12,8))<.01
+    assert abs(lengths[5]/free['pixelLengths'][6]-10)<.01
+    kb.press('Control+z')
+    assert draft()==old['draft']
+    kb.press('Control+y')
+    assert draft()==saved_free
+    page.reload()
+    assert draft()==saved_free
+    click('studio')
+    click('newDraft')
+    click('freehand')
+    page.locator('[data-key=smooth]').select_option('0')
+    before=state()
+    mouse.dblclick(x-100,y+40)
+    kb.press('d')
+    mouse.click(x+60,y-60)
+    kb.press('Escape')
+    kb.press('Escape')
+    assert state()==before and '等待起点' in status.inner_text()
+    locate(-100,0)
+    drag(0,30,40,-40)
+    mouse.dblclick(x+80,y+20)
+    assert state()[0]==before[0]+1 and draft()['curves'][0]['smoothing']==0
+    assert len(draft()['curves'][0]['pinned'])==2
+    print('Freehand drag, keyboard, orbit, no jump, pause, temporary link, undo, reload OK')
+    click('newDraft')
+
+    click('freehand')
+    locate(-100,50)
+    drag(0,0,160,0)
+    drag(0,0,0,-120)
+    drag(0,0,-160,0)
+    mouse.dblclick(x-98,y+51)
+    assert len(draft()['points'])==1
+    click('fill')
+    assert draft()['faces'][0]['sides']==[draft()['curves'][0]['id']]
+    with page.expect_download(timeout=15000) as glb:
+        click('glb')
+    assert glb.value.path().read_bytes()[:4] == b'glTF'
+    click('saveModel')
+    free_asset=data()['assets'][-1]
+    click('place:'+free_asset['id'])
+    mouse.move(x,y)
+    mouse.click(x,y)
+    assert data()['items'][-1]['asset']==free_asset['id']
+    with page.expect_download() as saved:
+        click('export')
+    free_project=data()
+    page.reload()
+    assert data()==free_project
+    click('studio')
+    click('newDraft')
+    page.locator('#import').set_input_files(saved.value.path())
+    page.wait_for_function("JSON.parse(localStorage['roomdraft.v1']).draft.curves?.[0]?.type==='freehand'")
+    assert data()==free_project
+    print('Closed freehand, fill, GLB, warehouse, placement, .zj round trip OK')
+    click('studio')
+    click('newDraft')
     locate(-130, 0)
     kb.press('x')
     locate(70, 40)
@@ -260,8 +359,12 @@ with sync_playwright() as pw:
     print('Bilinear patch, warehouse and WASD OK')
     print('WebGL studio, old .zj, snap, split, edit, undo/redo, reload, brushes OK')
     ctx.close()
-    for failure in ['read','backup','invalid_curve']:
+    for failure in ['read','backup','invalid_curve','invalid_stroke']:
         raw = '  {broken fixture  '
+        if failure == 'invalid_stroke':
+            damaged = json.loads(json.dumps(free_project))
+            damaged['draft']['curves'][0]['pixelLengths'][0] = -1
+            raw = json.dumps(damaged)
         if failure == 'invalid_curve':
             damaged = json.loads(json.dumps(stored))
             damaged['draft']['curves'][0]['end'] = 99999
