@@ -1,3 +1,4 @@
+import { flightPanels, flightTools } from './flight-tools.js'
 import { PerspectiveCamera, Vector3, Raycaster } from 'three'
 import { icon, toast } from '../ui.js'
 import { Flight } from './flight.js'
@@ -122,7 +123,7 @@ function miniMap(root, m, index, settings, focus, dirty) {
   )
   setAxis(settings.axis)
   resize()
-  function draw(p, dir, stroke, nearest) {
+  function draw(p, dir, stroke, nearest, path, predicted) {
     const size = canvas.clientWidth
     if (!size) return
     const ratio = Math.min(2, devicePixelRatio),
@@ -172,6 +173,19 @@ function miniMap(root, m, index, settings, focus, dirty) {
     ctx.strokeStyle = '#1585d2'
     ctx.lineWidth = 2 / s
     trace(ctx, stroke.samples, xy)
+    if (path.remaining) {
+      ctx.beginPath()
+      ctx.moveTo(...xy(path.tip))
+      for (let i = path.count - 1; i < path.route.length; i++) {
+        const r = path.route[i]
+        if (r.at > path.length) ctx.lineTo(...xy(r.p))
+      }
+      ctx.strokeStyle = '#80909c'
+      ctx.lineWidth = 1.5 / s
+      ctx.setLineDash([4 / s, 4 / s])
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
     ctx.restore()
     function dot(a, b, r, color) {
       ctx.beginPath()
@@ -200,6 +214,44 @@ function miniMap(root, m, index, settings, focus, dirty) {
       ctx.lineTo(2, 6)
       ctx.fill()
       ctx.restore()
+    }
+    for (const mark of path.activeMarks) {
+      const [mx, my] = xy(mark.point)
+      dot((mx - x) * s, (my - y) * s, 5, '#8755cb')
+    }
+    if (!vertical) {
+      const distance = Math.min(
+        predicted?.distanceTo(p) ?? Infinity,
+        span / Math.hypot(u, v),
+      )
+      ctx.save()
+      ctx.rotate(angle)
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.lineTo(distance * s * Math.hypot(u, v), 0)
+      ctx.strokeStyle = '#be640b'
+      ctx.setLineDash([4, 3])
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.fillStyle = '#994c08'
+      ctx.font = '10px system-ui'
+      let lastTick = 0
+      for (const mm of [10, 50, 100, 500, 1000]) {
+        const at = s * mm * Math.hypot(u, v)
+        if (mm > distance || at - lastTick < 26 || at > c - 5) continue
+        ctx.fillRect(at, -3, 1, 6)
+        ctx.save()
+        ctx.translate(at, 0)
+        ctx.rotate(-angle)
+        ctx.fillText(String(mm), 3, -5)
+        ctx.restore()
+        lastTick = at
+      }
+      ctx.restore()
+    }
+    if (predicted) {
+      const [a, b] = xy(predicted.toArray())
+      dot((a - x) * s, (b - y) * s, 5, '#00857d')
     }
     const [a, b] = xy(stroke.samples[0])
     dot((a - x) * s, (b - y) * s, 4, '#0b9272')
@@ -280,27 +332,32 @@ export function flightView({
       <div class="fp-axes">${axes.map((a) => '<button data-axis="' + a + '">' + a + '</button>').join('')}</div>
       <output></output><div class="fp-size"><button data-resize="-40" aria-label="缩小地图窗口">${icon('Minus', 15)}</button><button data-resize="40" aria-label="放大地图窗口">${icon('Plus', 15)}</button></div>
     </div>
+    <canvas class="fp-compass fp-card" width="140" height="140" aria-label="世界方向罗盘"></canvas>
+    <div class="fp-predict"></div>
     <div class="fp-aim"></div><div class="fp-marker" hidden></div>
     <section class="fp-near fp-card"><b>最近点</b><strong></strong><div></div><small></small></section>
     <div class="fp-controls fp-card">
       <div class="fp-position"></div>
+      <div class="fp-stats"></div>
       <div class="fp-actions">
         <b>第一人称</b>
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
-        <button data-settings>灵敏度</button><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button>
+        <button data-settings data-tab="settings">灵敏度</button>
+        <button data-tab="precision">精确 L</button><button data-tab="target">目标 F</button>
+        <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button>
       </div>
-      <div class="fp-settings" hidden>
+      ${flightPanels}
+      <div class="fp-settings" data-sheet="settings" hidden>
         ${field('angle', '转向 °', 0.01, 180)}${field('rate', '转速 °/s', 0.1, 720)}${field('step', '步长 mm', 0.1, 10000)}${field('speed', '速度 mm/s', 0.1, 10000)}
         <label><input type="checkbox" data-history>计入当前原始轨迹，排除末端 20 mm</label>
       </div>
-      <div class="fp-guide">W/S 抬头与低头　A/D 左右转向　Enter 前进　U 原路回撤　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
+      <div class="fp-guide">W/S 抬头与低头　A/D 左右转向　Enter 前进　U 回撤　I 恢复　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
     </div>`
   canvas.parentElement.append(root)
   document.body.classList.add('flying')
   const el = (q) => root.querySelector(q)
   const focus = () => root.focus({ preventScroll: true })
-  const panel = el('.fp-settings'),
-    info = el('.fp-near'),
+  const info = el('.fp-near'),
     marker = el('.fp-marker')
   const ray = new Raycaster()
   const meshes = model.children.filter((o) => o.isMesh)
@@ -308,6 +365,19 @@ export function flightView({
     nearest = null,
     history = false
   const map = miniMap(root, draft, index, settings, focus, () => (dirty = true))
+  const tools = flightTools({
+    root,
+    pilot,
+    draft,
+    index,
+    meshes,
+    eye,
+    world: s.world,
+    focus,
+    dirty: () => (dirty = true),
+  })
+  let lastVersion = -1,
+    lastSpeed = -1
   const last = new Vector3(NaN, 0, 0),
     orientation = eye.quaternion.clone()
   function fields() {
@@ -343,9 +413,14 @@ export function flightView({
     const b = e.target.closest('button')
     if (b?.hasAttribute('data-exit')) return leave(false)
     if (b?.hasAttribute('data-finish')) return leave(true)
-    if (b?.hasAttribute('data-settings')) panel.hidden = !panel.hidden
+    if (b?.dataset.tab) return tools.sheet(b.dataset.tab)
+    if (b?.dataset.cmd) {
+      tools.command(b.dataset.cmd)
+      frame()
+      return
+    }
     if (b?.dataset.level) level(+b.dataset.level)
-    if (!e.target.closest('input,label')) focus()
+    if (!e.target.closest('input,label,select')) focus()
   }
   root.onfocusin = (e) => {
     if (e.target !== root) pilot.clear()
@@ -355,7 +430,11 @@ export function flightView({
       ? e.code.slice(3).toLowerCase()
       : e.key.toLowerCase()
   function down(e) {
-    if (e.target.matches('input')) {
+    if (tools.precise(e)) {
+      frame()
+      return
+    }
+    if (e.target.matches('input,select')) {
       if (e.key === 'Enter' || e.key === 'Escape') {
         e.preventDefault()
         focus()
@@ -377,6 +456,14 @@ export function flightView({
       return
     }
     if (e.altKey) return
+    if (['h', 'k', 'f', 'm', 'l'].includes(k) || (k === 'u' && e.shiftKey)) {
+      e.preventDefault()
+      if (!e.repeat) {
+        tools.shortcut(k, e.shiftKey)
+        frame()
+      }
+      return
+    }
     if (
       ![
         'w',
@@ -385,6 +472,7 @@ export function flightView({
         'd',
         'enter',
         'u',
+        'i',
         'x',
         'y',
         'z',
@@ -412,7 +500,12 @@ export function flightView({
     pilot.tick(performance.now())
     const p = cursor.position
     const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight)
-    const moved = !last.equals(p)
+    const moved = !last.equals(p) || lastVersion !== pilot.path.version
+    lastVersion = pilot.path.version
+    if (lastSpeed !== pilot.velocity) {
+      dirty = true
+      lastSpeed = pilot.velocity
+    }
     if (
       !dirty &&
       !moved &&
@@ -469,7 +562,8 @@ export function flightView({
       info.querySelector('small').textContent = state
     } else info.querySelector('small').textContent = ''
     const dir = pilot.forward()
-    map.draw(p, dir, stroke, nearest)
+    const predicted = tools.update(dir, nearest)
+    map.draw(p, dir, stroke, nearest, pilot.path, predicted)
     el('.fp-position').textContent =
       axes.map((a, i) => a + ' ' + fmt(p.getComponent(i))).join('   ') +
       ' mm   ·   ' +
@@ -490,6 +584,7 @@ export function flightView({
     stop: () => pilot.clear(),
     dispose() {
       pilot.clear()
+      tools.dispose()
       map.dispose()
       root.remove()
       document.body.classList.remove('flying')

@@ -47,6 +47,7 @@ export function evaluator(type, a, b, c) {
             .addScaledVector(x, Math.cos(angle * t))
             .addScaledVector(y, Math.sin(angle * t))
   // Endpoints are also checked by the world-space point index.
+  arc.center = center
   arc.radialParameter = (p) => {
     const v = p.clone().sub(center)
     const theta = Math.atan2(v.dot(y), v.dot(x))
