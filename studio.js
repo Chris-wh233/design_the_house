@@ -32,6 +32,7 @@ import {
   centred,
   contours,
   primitive,
+  polygonVertices,
   table,
   triangles,
 } from './model'
@@ -507,8 +508,19 @@ export function studio(app, edit) {
     )
     world.add(quick)
   }
-  function menu() {
-    $('#tools').innerHTML = rail(
+  let expanded = false
+  const shapes = [
+    ['cube', 'Box', '方体'],
+    ['cyl', 'Cylinder', '圆柱'],
+    ['sphere', 'Globe', '球体'],
+    ['quad', 'Square', '四边形'],
+    ['triangle', 'Triangle', '三角形'],
+    ['circle', 'Circle', '圆形'],
+  ]
+  function tools() {
+    const railEl = $('#tools')
+    const scroll = railEl.scrollTop
+    railEl.innerHTML = rail(
       [
         ['pick', 'MousePointer2', '选择'],
         ['endpoint', 'PlusCircle', '端点'],
@@ -517,12 +529,36 @@ export function studio(app, edit) {
         ['curve', 'Spline', '贝塞尔'],
         ['freehand', 'SquarePen', '自由'],
         ['paint', 'PaintBucket', '上色'],
-        null,
-        ['cube', 'Box', '方体'],
-        ['cyl', 'Cylinder', '圆柱'],
+        [
+          'shapes',
+          expanded ? 'ChevronUp' : 'ChevronDown',
+          '',
+          expanded ? '收起图形' : '展开图形',
+        ],
+        ...(expanded ? shapes : []),
       ],
       mode,
     )
+    railEl
+      .querySelector('[data-go=shapes]')
+      .setAttribute('aria-expanded', String(expanded))
+    if (expanded) {
+      for (const [id, label] of [
+        ['cube', '立体'],
+        ['quad', '二维面'],
+      ]) {
+        railEl
+          .querySelector('[data-go=' + id + ']')
+          .insertAdjacentHTML(
+            'beforebegin',
+            '<span class="shape-label">' + label + '</span>',
+          )
+      }
+    }
+    railEl.scrollTop = scroll
+  }
+  function menu() {
+    tools()
     $('#top').innerHTML = controls(
       `<div class="float end">${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
     )
@@ -1010,11 +1046,85 @@ export function studio(app, edit) {
     redraw()
   }
   function shape(k) {
-    let box = k === 'cube'
-    modal(
-      box ? '添加长方体' : '添加圆柱',
-      `<p>以底面中心为定位点，Y 为高度方向。</p>${pair(field('width', box ? '宽度' : '直径', 600, 5, 12000), field('h', '高度', 400, 5, 12000), ...(box ? [field('depth', '进深', 400, 5, 12000)] : []))}${pair(...['X', 'Y', 'Z'].map((c) => field(c, c, 0, -12000, 12000, 10, '')))}<div class="actions">${B('add:' + k, 'Plus', '添加到作品', 'primary')}</div>`,
+    const polygon = k === 'quad' || k === 'triangle'
+    const flat = polygon || k === 'circle'
+    const labels = polygon
+      ? k === 'quad'
+        ? ['边 AB', '边 BC', '边 CD', '边 DA']
+        : ['边 AB', '边 BC', '边 CA']
+      : k === 'cube'
+        ? ['宽度', '高度', '进深']
+        : k === 'cyl'
+          ? ['直径', '高度']
+          : ['直径']
+    const dims = labels.map((name, i) =>
+      field(
+        ['width', 'h', 'depth', 'fourth'][i],
+        name,
+        polygon ? 400 : i ? 400 : 600,
+        5,
+        12000,
+        1,
+      ),
     )
+    const planes = flat
+      ? '<label>绘制平面<select name="plane">' +
+        ['XZ', 'XY', 'YZ']
+          .map(
+            (p) =>
+              '<option ' +
+              (plane === p ? 'selected' : '') +
+              '>' +
+              p +
+              '</option>',
+          )
+          .join('') +
+        '</select></label>'
+      : ''
+    const note = flat
+      ? '以图形外接框中心定位。' +
+        (k === 'quad' ? '按顺序输入四条边长，自动生成圆内接四边形。' : '')
+      : k === 'sphere'
+        ? '以球心定位。'
+        : '以底面中心定位，Y 为高度方向。'
+    modal(
+      '添加' +
+        shapes.find((row) => row[0] === k)[2] +
+        (flat ? ' · 二维面' : ''),
+      `<form id="shape-form"><p>${note}</p>${planes}${pair(...dims.slice(0, 2))}${dims.length > 2 ? pair(...dims.slice(2)) : ''}${pair(...['X', 'Y', 'Z'].map((c) => field(c, c, 0, -12000, 12000, 1, '')))}<p role="alert"></p><div class="actions"><button class="primary" type="submit">${icon('Plus')}添加到作品</button></div></form>`,
+    )
+    const form = $('#shape-form')
+    const inputs = [...form.querySelectorAll('input')]
+    inputs.forEach((el) => (el.required = true))
+    form.onsubmit = (e) => {
+      e.preventDefault()
+      const values = inputs.map((el) => el.valueAsNumber)
+      const sizes = values.slice(0, -3)
+      const warning = form.querySelector('[role=alert]')
+      if (polygon && !polygonVertices(sizes)) {
+        warning.textContent = '最长边必须小于其余边长之和，请调整尺寸。'
+        return
+      }
+      if (
+        !app.commit(() =>
+          primitive(
+            m(),
+            k === 'cube' ? 'box' : k,
+            values.slice(-3),
+            sizes,
+            col,
+            form.querySelector('select')?.value,
+          ),
+        )
+      ) {
+        warning.textContent = '图形添加失败，请检查尺寸和端点数量。'
+        return
+      }
+      $('dialog').close()
+      mode = 'pick'
+      reset()
+      focusCanvas()
+    }
   }
   async function exportGlb() {
     const draft = m(),
@@ -1068,28 +1178,19 @@ export function studio(app, edit) {
         reset()
         focusCanvas()
         return
-      case 'cube':
-      case 'cyl':
-        return shape(k)
-      case 'add': {
-        const val = (n) => {
-          let el = $(`dialog [data-key="${n}"]`)
-          return clamp(+el.value, +el.min, +el.max)
-        }
-        app.commit(() =>
-          primitive(
-            m(),
-            i === 'cube' ? 'box' : 'cyl',
-            ['X', 'Y', 'Z'].map(val),
-            [val('width'), val('h'), val(i === 'cube' ? 'depth' : 'width')],
-            col,
-          ),
-        )
-        mode = 'pick'
-        reset()
+      case 'shapes':
+        expanded = !expanded
+        tools()
+        if (expanded) $('#tools').scrollTop = $('#tools').scrollHeight
         focusCanvas()
         return
-      }
+      case 'cube':
+      case 'cyl':
+      case 'sphere':
+      case 'quad':
+      case 'triangle':
+      case 'circle':
+        return shape(k)
       case 'color':
         col = colors[i]
         break

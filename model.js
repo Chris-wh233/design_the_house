@@ -1,4 +1,4 @@
-import { boundary, evaluate, samples } from './studio/curves.js'
+import { addCurve, boundary, evaluate, samples } from './studio/curves.js'
 import * as T from 'three'
 import { blank } from './geometry.js'
 export const colors = [
@@ -215,7 +215,90 @@ function tessellate(m, { ids, corners, sides, method = 0 }) {
   }
   return ears.flat().map((i) => ps[i])
 }
-export function primitive(m, shape, [x, y, z], [w, h, d], color) {
+// A cyclic quadrilateral fixes the otherwise free angle using the four lengths.
+export function polygonVertices(lengths) {
+  const [a, b, c, d] = lengths
+  if (
+    !lengths.every((n) => Number.isFinite(n) && n > 0) ||
+    2 * Math.max(...lengths) >= lengths.reduce((x, y) => x + y, 0)
+  )
+    return null
+  const diagonal =
+    lengths.length === 3
+      ? c
+      : Math.sqrt(((a * c + b * d) * (a * d + b * c)) / (a * b + c * d))
+  const u = (a * a + diagonal * diagonal - b * b) / (2 * a)
+  const v = Math.sqrt(Math.max(0, diagonal * diagonal - u * u))
+  const pts = [
+    [0, 0],
+    [a, 0],
+    [u, v],
+  ]
+  if (lengths.length === 4) {
+    const along = (d * d + diagonal * diagonal - c * c) / (2 * diagonal)
+    const across = Math.sqrt(Math.max(0, d * d - along * along))
+    pts.push([
+      (u * along - v * across) / diagonal,
+      (v * along + u * across) / diagonal,
+    ])
+  }
+  const center = [0, 1].map((i) => {
+    const values = pts.map((p) => p[i])
+    return (Math.min(...values) + Math.max(...values)) / 2
+  })
+  return pts.map(([x, y]) => [x - center[0], y - center[1]])
+}
+
+export function primitive(m, shape, [x, y, z], sizes, color, plane = 'XZ') {
+  const [w, h, d = w] = sizes
+  const add = (ids) => {
+    ids.forEach((a, i) => edge(m, a, ids[(i + 1) % ids.length]))
+    m.faces.push({ ids, color })
+  }
+  const local = (a, b) =>
+    plane === 'XY'
+      ? [x + a, y + b, z]
+      : plane === 'YZ'
+        ? [x, y + a, z + b]
+        : [x + a, y, z + b]
+  if (shape === 'triangle' || shape === 'quad') {
+    const vertices = polygonVertices(sizes)
+    if (!vertices) throw Error('invalid side lengths')
+    return add(vertices.map((p) => point(m, local(...p))))
+  }
+  if (shape === 'circle') {
+    const r = w / 2
+    const ids = [point(m, local(r, 0)), point(m, local(-r, 0))]
+    const sides = ids.map(
+      (id, i) => addCurve(m, 'arc', id, ids[1 - i], V(local(0, i ? -r : r))).id,
+    )
+    m.faces.push({ ids, sides, color })
+    return
+  }
+  if (shape === 'sphere') {
+    const r = w / 2
+    const bottom = point(m, [x, y - r, z]),
+      top = point(m, [x, y + r, z])
+    let prev
+    for (let row = 1; row < 8; row++) {
+      const lat = ((row - 4) * Math.PI) / 8
+      const ring = Array.from({ length: 12 }, (_, i) => {
+        const angle = (i * Math.PI) / 6
+        return point(m, [
+          x + r * Math.cos(lat) * Math.cos(angle),
+          y + r * Math.sin(lat),
+          z + r * Math.cos(lat) * Math.sin(angle),
+        ])
+      })
+      ring.forEach((a, i) => {
+        const j = (i + 1) % ring.length
+        add(prev ? [prev[i], a, ring[j], prev[j]] : [bottom, a, ring[j]])
+        if (row === 7) add([a, top, ring[j]])
+      })
+      prev = ring
+    }
+    return
+  }
   let ring =
     shape === 'box'
       ? [
@@ -231,10 +314,6 @@ export function primitive(m, shape, [x, y, z], [w, h, d], color) {
   let layer = (Y) => ring.map(([a, b]) => point(m, [x + w * a, Y, z + d * b])),
     base = layer(y),
     top = layer(y + h)
-  let add = (ids) => {
-    ids.forEach((a, i) => edge(m, a, ids[(i + 1) % ids.length]))
-    m.faces.push({ ids, color })
-  }
   add(base)
   add([...top].reverse())
   for (let i = 0; i < base.length; i++) {

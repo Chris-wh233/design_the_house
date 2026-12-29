@@ -65,6 +65,42 @@ with sync_playwright() as pw:
         mouse.click(x+dx, y+dy)
         kb.press('Enter')
 
+    before_shapes=state()
+    empty_shape=draft()
+    rail = page.locator('#tools')
+    height = rail.bounding_box()['height']
+    assert not page.locator('[data-go=cube]').count()
+    click('shapes')
+    assert rail.bounding_box()['height']==height
+    assert rail.locator('.shape-label').all_inner_texts()==['立体','二维面']
+    rail.hover()
+    mouse.wheel(0,-800)
+    page.wait_for_function("document.querySelector('#tools').scrollTop===0")
+    mouse.wheel(0,800)
+    page.wait_for_function("document.querySelector('#tools').scrollTop>0")
+    click('shapes')
+    assert rail.bounding_box()['height']==height and state()==before_shapes
+    click('shapes')
+    for key,count in [('quad',1),('triangle',1),('circle',1),('sphere',96),('cube',6),('cyl',26)]:
+        click(key)
+        form=page.locator('#shape-form')
+        submit=form.locator('[type=submit]')
+        if key=='quad':
+            assert '二维面' in page.locator('dialog h2').inner_text()
+            field=form.locator('[data-key=fourth]')
+            field.fill('1500')
+            submit.click()
+            assert form.is_visible() and form.locator('[role=alert]').inner_text() and state()==before_shapes
+            field.fill('350')
+            form.locator('select').select_option('XY')
+        submit.click()
+        assert len(draft()['faces'])==count and not page.locator('.mesh-note.warning').count(),key
+        if key=='quad':
+            assert all(p[2]==0 for p in draft()['points'])
+        kb.press('Control+z')
+        assert draft()==empty_shape and not errors,errors
+    click('shapes')
+    print('Shape drawer, wheel, validation, flat faces, solids and undo OK')
     click('freehand')
     status = page.locator('[data-stroke]')
     def coords():

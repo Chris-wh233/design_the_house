@@ -962,3 +962,30 @@ dialog:has(.guide) { width: min(610px,94vw); }
 }
 .point-probe strong { color: #087968; }
 .point-probe span:nth-child(-n+3) { color: #536a70; }
+
+.studio .tip [data-go="next"] { margin-left: 12px; }
+.studio #tools {
+  --row-size: 57px;
+  height: calc(7 * var(--row-size) + 48px);
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.studio #tools .tool { height: var(--row-size); }
+.studio #tools [data-go="shapes"] { height: 32px; }
+@media (max-height: 800px) {
+  .studio #tools { --row-size: 51px; }
+}
+@media (max-height: 670px) {
+  .studio #tools { --row-size: 43px; }
+}
+#shape-form [role="alert"] { color: #a53d25; }
+.shape-label {
+  flex: none;
+  text-align: center;
+  color: #15725f;
+  background: #edf7f4;
+  border-radius: 5px;
+  font: 600 12px/22px system-ui;
+  margin: 3px 0;
+}

@@ -12,6 +12,7 @@ const sources = [
   'geometry.js',
   'project.js',
   'tests/compatibility.test.mjs',
+  'tests/shapes.test.mjs',
   'tests/stress.mjs',
   'tests/check-glb.mjs',
   'studio.js',
