@@ -37,7 +37,7 @@ export function evaluator(type, a, b, c) {
   let angle = Math.atan2(last.dot(y), last.dot(x))
   if (angle <= 0) angle += 2 * Math.PI
   if (!Number.isFinite(angle) || x.length() > 1e10) return null
-  return (t) =>
+  const arc = (t) =>
     t === 0
       ? a.clone()
       : t === 1
@@ -46,6 +46,13 @@ export function evaluator(type, a, b, c) {
             .clone()
             .addScaledVector(x, Math.cos(angle * t))
             .addScaledVector(y, Math.sin(angle * t))
+  // Endpoints are also checked by the world-space point index.
+  arc.radialParameter = (p) => {
+    const v = p.clone().sub(center)
+    const theta = Math.atan2(v.dot(y), v.dot(x))
+    return (theta < 0 ? theta + 2 * Math.PI : theta) / angle
+  }
+  return arc
 }
 export function evaluate(m, c) {
   if (c.type === 'freehand') return pathFunction(m, c)

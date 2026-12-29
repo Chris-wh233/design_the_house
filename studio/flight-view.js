@@ -1,0 +1,500 @@
+import { PerspectiveCamera, Vector3, Raycaster } from 'three'
+import { icon, toast } from '../ui.js'
+import { Flight } from './flight.js'
+import { nearestIndex } from './nearest.js'
+
+const signed = (n) => (n >= 0.005 ? '+' : '') + fmt(n)
+const fmt = (n) => (Math.abs(n) < 0.005 ? '0.00' : n.toFixed(2))
+const axes = ['X', 'Y', 'Z']
+const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
+const project = {
+  X: ([, y, z]) => [-z, -y],
+  Y: ([x, , z]) => [x, z],
+  Z: ([x, y]) => [x, -y],
+}
+
+// Bound the rasterizer's work on dense or self-intersecting paths.
+function trace(ctx, path, xy) {
+  ctx.beginPath()
+  ctx.moveTo(...xy(path[0]))
+  for (let i = 1; i < path.length; i++) {
+    const [x, y] = xy(path[i])
+    ctx.lineTo(x, y)
+    if (i % 256 === 0) {
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+    }
+  }
+  ctx.stroke()
+}
+
+// Cache an overscanned orthographic image of the committed geometry. Panning
+// inside the central half needs only a crop. Never bake in the live stroke.
+function mapLayer(m, index) {
+  const tile = document.createElement('canvas')
+  const ink = tile.getContext('2d', { willReadFrequently: true })
+  let cx, cy, previousAxis, previousSpan
+  return (ctx, axis, x, y, span, width) => {
+    if (
+      axis !== previousAxis ||
+      span !== previousSpan ||
+      tile.width !== 2 * width ||
+      Math.max(Math.abs(x - cx), Math.abs(y - cy)) > span / 2
+    ) {
+      cx = x
+      cy = y
+      previousAxis = axis
+      previousSpan = span
+      tile.width = tile.height = 2 * width
+      const xy = project[axis],
+        s = width / span
+      ink.setTransform(s, 0, 0, s, width - cx * s, width - cy * s)
+      ink.strokeStyle = '#475960'
+      ink.lineWidth = (1.4 / ctx.canvas.clientWidth) * span
+      const points = m.points.map(xy)
+      for (const [a, b] of m.edges) {
+        ink.beginPath()
+        ink.moveTo(...points[a])
+        ink.lineTo(...points[b])
+        ink.stroke()
+      }
+      for (const { points: path } of index.entries.values())
+        trace(ink, path, (p) => xy(p.toArray()))
+      ink.fillStyle = '#226e64'
+      const r = (1.6 / ctx.canvas.clientWidth) * span
+      for (const [u, v] of points)
+        if (Math.abs(u - cx) <= span && Math.abs(v - cy) <= span)
+          ink.fillRect(u - r, v - r, 2 * r, 2 * r)
+    }
+    ctx.drawImage(tile, cx - span, cy - span, 2 * span, 2 * span)
+  }
+}
+function miniMap(root, m, index, settings, focus, dirty) {
+  const host = root.querySelector('.fp-map'),
+    canvas = host.querySelector('canvas')
+  const ctx = canvas.getContext('2d'),
+    layer = mapLayer(m, index)
+  let armed = false
+  function setAxis(axis) {
+    settings.axis = axis
+    for (const el of host.querySelectorAll('[data-axis]'))
+      el.setAttribute('aria-pressed', String(el.dataset.axis === axis))
+    dirty()
+  }
+  function resize() {
+    const max = Math.min(480, root.clientWidth * 0.48, root.clientHeight * 0.66)
+    host.style.width = Math.min(settings.size, max) + 'px'
+    dirty()
+  }
+  const observer = new ResizeObserver(resize)
+  observer.observe(root)
+  root.addEventListener('pointerdown', (e) => {
+    armed = host.contains(e.target)
+    host.classList.toggle('armed', armed)
+  })
+  host.onclick = (e) => {
+    const b = e.target.closest('button')
+    if (b?.dataset.axis) setAxis(b.dataset.axis)
+    if (b?.dataset.resize) {
+      settings.size = clamp(settings.size + Number(b.dataset.resize), 160, 480)
+      resize()
+    }
+    focus()
+  }
+  host.querySelector('output').ondblclick = () => {
+    settings.span = 1000
+    dirty()
+  }
+  host.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      if (!armed) return
+      settings.span = clamp(
+        settings.span * Math.exp(clamp(e.deltaY, -200, 200) * 0.002),
+        10,
+        240000,
+      )
+      dirty()
+    },
+    { passive: false },
+  )
+  setAxis(settings.axis)
+  resize()
+  function draw(p, dir, stroke, nearest) {
+    const size = canvas.clientWidth
+    if (!size) return
+    const ratio = Math.min(2, devicePixelRatio),
+      width = Math.round(size * ratio)
+    if (canvas.width !== width) canvas.width = canvas.height = width
+    ctx.setTransform(width / size, 0, 0, width / size, 0, 0)
+    ctx.clearRect(0, 0, size, size)
+    const { axis, span } = settings,
+      xy = project[axis]
+    const [x, y] = xy(p.toArray()),
+      s = size / span,
+      c = size / 2
+
+    const unit = 10 ** Math.floor(Math.log10(span / 4))
+    const tick = [1, 2, 5, 10]
+      .map((i) => unit * i)
+      .find((t) => s * t >= size * 0.13)
+    const bar = host.querySelector('output')
+    bar.textContent = tick + ' mm'
+    bar.style.setProperty('--bar', tick * s + 'px')
+    ctx.save()
+    ctx.translate(c, c)
+    ctx.save()
+    ctx.scale(s, s)
+    ctx.translate(-x, -y)
+    ctx.beginPath()
+    for (
+      let i = Math.ceil((x - span / 2) / tick);
+      i * tick <= x + span / 2;
+      i++
+    ) {
+      ctx.moveTo(i * tick, y - span / 2)
+      ctx.lineTo(i * tick, y + span / 2)
+    }
+    for (
+      let i = Math.ceil((y - span / 2) / tick);
+      i * tick <= y + span / 2;
+      i++
+    ) {
+      ctx.moveTo(x - span / 2, i * tick)
+      ctx.lineTo(x + span / 2, i * tick)
+    }
+    ctx.strokeStyle = '#dbe5e4'
+    ctx.lineWidth = 1 / s
+    ctx.stroke()
+    layer(ctx, axis, x, y, span, width)
+    ctx.strokeStyle = '#1585d2'
+    ctx.lineWidth = 2 / s
+    trace(ctx, stroke.samples, xy)
+    ctx.restore()
+    function dot(a, b, r, color) {
+      ctx.beginPath()
+      ctx.arc(a, b, r, 0, Math.PI * 2)
+      ctx.fillStyle = color
+      ctx.fill()
+      ctx.strokeStyle = 'white'
+      ctx.lineWidth = 1.5
+      ctx.stroke()
+    }
+    const [u, v] = xy(dir.toArray()),
+      angle = Math.atan2(v, u)
+    const vertical = Math.hypot(u, v) < 0.001
+    if (!vertical) {
+      ctx.save()
+      ctx.rotate(angle)
+      ctx.fillStyle = '#f6922833'
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.arc(0, 0, c * 0.68, (-Math.PI * 75) / 360, (Math.PI * 75) / 360)
+      ctx.fill()
+      ctx.fillStyle = '#e27514'
+      ctx.beginPath()
+      ctx.moveTo(18, 0)
+      ctx.lineTo(2, -6)
+      ctx.lineTo(2, 6)
+      ctx.fill()
+      ctx.restore()
+    }
+    const [a, b] = xy(stroke.samples[0])
+    dot((a - x) * s, (b - y) * s, 4, '#0b9272')
+    if (nearest) {
+      const [a, b] = xy(nearest.toArray()),
+        dx = (a - x) * s,
+        dy = (b - y) * s
+      const k = Math.min(
+        1,
+        (c - 9) / (Math.max(Math.abs(dx), Math.abs(dy)) || 1),
+      )
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.lineTo(dx * k, dy * k)
+      ctx.setLineDash([4, 4])
+      ctx.strokeStyle = '#d54638'
+      ctx.stroke()
+      ctx.setLineDash([])
+      if (k < 1) {
+        ctx.save()
+        ctx.translate(dx * k, dy * k)
+        ctx.rotate(Math.atan2(dy, dx))
+        ctx.fillStyle = '#d54638'
+        ctx.beginPath()
+        ctx.moveTo(6, 0)
+        ctx.lineTo(-6, 5)
+        ctx.lineTo(-6, -5)
+        ctx.fill()
+        ctx.restore()
+      } else dot(dx, dy, Math.hypot(dx, dy) < 10 ? 10 : 5, '#db4038')
+    }
+    dot(0, 0, 6, '#f18a24')
+    if (vertical) {
+      ctx.fillStyle = 'white'
+      ctx.textAlign = 'center'
+      ctx.font = 'bold 12px sans-serif'
+      ctx.fillText(dir[axis.toLowerCase()] > 0 ? '•' : '×', 0, 4)
+    }
+    ctx.restore()
+  }
+  return { draw, setAxis, dispose: () => observer.disconnect() }
+}
+
+export function flightView({
+  s,
+  model,
+  draft,
+  index,
+  stroke,
+  cursor,
+  pixel,
+  settings,
+  refresh,
+  leave,
+}) {
+  const { canvas, cam, ctrl } = s
+  const eye = new PerspectiveCamera(75, cam.aspect, 0.05, 4000000)
+  s.eye = eye
+  ctrl.enabled = false
+  const pilot = new Flight(
+    cursor,
+    stroke,
+    cam.quaternion,
+    pixel,
+    settings,
+    toast,
+  )
+  const query = nearestIndex(draft, index)
+  const root = document.createElement('div')
+  root.className = 'fp'
+  root.tabIndex = 0
+  root.setAttribute('aria-label', '第一人称自由绘制')
+  const field = (key, label, min, max) =>
+    `<label>${label}<input data-param="${key}" type="number" step="any" min="${min}" max="${max}" required></label>`
+  root.innerHTML = `
+    <div class="fp-map fp-card" title="点击小地图后滚轮缩放，双击比例尺复位">
+      <canvas aria-label="以锚点为中心的正交小地图"></canvas>
+      <div class="fp-axes">${axes.map((a) => '<button data-axis="' + a + '">' + a + '</button>').join('')}</div>
+      <output></output><div class="fp-size"><button data-resize="-40" aria-label="缩小地图窗口">${icon('Minus', 15)}</button><button data-resize="40" aria-label="放大地图窗口">${icon('Plus', 15)}</button></div>
+    </div>
+    <div class="fp-aim"></div><div class="fp-marker" hidden></div>
+    <section class="fp-near fp-card"><b>最近点</b><strong></strong><div></div><small></small></section>
+    <div class="fp-controls fp-card">
+      <div class="fp-position"></div>
+      <div class="fp-actions">
+        <b>第一人称</b>
+        ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
+        <button data-settings>灵敏度</button><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button>
+      </div>
+      <div class="fp-settings" hidden>
+        ${field('angle', '转向 °', 0.01, 180)}${field('rate', '转速 °/s', 0.1, 720)}${field('step', '步长 mm', 0.1, 10000)}${field('speed', '速度 mm/s', 0.1, 10000)}
+        <label><input type="checkbox" data-history>计入当前原始轨迹，排除末端 20 mm</label>
+      </div>
+      <div class="fp-guide">W/S 抬头与低头　A/D 左右转向　Enter 前进　U 原路回撤　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
+    </div>`
+  canvas.parentElement.append(root)
+  document.body.classList.add('flying')
+  const el = (q) => root.querySelector(q)
+  const focus = () => root.focus({ preventScroll: true })
+  const panel = el('.fp-settings'),
+    info = el('.fp-near'),
+    marker = el('.fp-marker')
+  const ray = new Raycaster()
+  const meshes = model.children.filter((o) => o.isMesh)
+  let dirty = true,
+    nearest = null,
+    history = false
+  const map = miniMap(root, draft, index, settings, focus, () => (dirty = true))
+  const last = new Vector3(NaN, 0, 0),
+    orientation = eye.quaternion.clone()
+  function fields() {
+    for (const input of root.querySelectorAll('[data-param]')) {
+      const k = input.dataset.param
+      input.value = settings[k] ?? cursor[k]
+    }
+    for (const b of root.querySelectorAll('[data-level]'))
+      b.classList.toggle('on', Number(b.dataset.level) === cursor.mode)
+  }
+  function level(n) {
+    pilot.precision(n)
+    fields()
+    dirty = true
+  }
+  root.onchange = (e) => {
+    const field = e.target,
+      k = field.dataset.param
+    if (k && field.checkValidity()) {
+      if (k === 'step' || k === 'speed')
+        cursor.configure(k, field.valueAsNumber)
+      else settings[k] = field.valueAsNumber
+    }
+    if (field.hasAttribute('data-history')) {
+      history = field.checked
+      last.x = NaN
+    }
+    fields()
+    dirty = true
+  }
+  root.oncontextmenu = (e) => e.preventDefault()
+  root.onclick = (e) => {
+    const b = e.target.closest('button')
+    if (b?.hasAttribute('data-exit')) return leave(false)
+    if (b?.hasAttribute('data-finish')) return leave(true)
+    if (b?.hasAttribute('data-settings')) panel.hidden = !panel.hidden
+    if (b?.dataset.level) level(+b.dataset.level)
+    if (!e.target.closest('input,label')) focus()
+  }
+  root.onfocusin = (e) => {
+    if (e.target !== root) pilot.clear()
+  }
+  const key = (e) =>
+    e.code?.startsWith('Key')
+      ? e.code.slice(3).toLowerCase()
+      : e.key.toLowerCase()
+  function down(e) {
+    if (e.target.matches('input')) {
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault()
+        focus()
+      }
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (!e.repeat) leave(false)
+      return
+    }
+    if (e.target.matches('button') && ['Enter', ' '].includes(e.key)) return
+    const k = key(e)
+    if (e.ctrlKey || e.metaKey) {
+      if (k === 'enter' && !e.repeat) {
+        e.preventDefault()
+        leave(true)
+      } else if (['z', 'y', 's'].includes(k)) e.preventDefault()
+      return
+    }
+    if (e.altKey) return
+    if (
+      ![
+        'w',
+        'a',
+        's',
+        'd',
+        'enter',
+        'u',
+        'x',
+        'y',
+        'z',
+        '1',
+        '2',
+        '3',
+        ' ',
+      ].includes(k)
+    )
+      return
+    e.preventDefault()
+    if (e.repeat) return
+    if ('xyz'.includes(k)) map.setAxis(k.toUpperCase())
+    else if ('123'.includes(k)) level(+k)
+    else if (k !== ' ') pilot.down(k, performance.now())
+    frame()
+  }
+  function up(e) {
+    if (pilot.keys.has(key(e))) {
+      pilot.up(key(e), performance.now())
+      frame()
+    }
+  }
+  function frame() {
+    pilot.tick(performance.now())
+    const p = cursor.position
+    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight)
+    const moved = !last.equals(p)
+    if (
+      !dirty &&
+      !moved &&
+      orientation.equals(pilot.orientation) &&
+      aspect === eye.aspect
+    )
+      return
+    dirty = false
+    if (moved) {
+      last.copy(p)
+      refresh()
+      nearest = query(p, history ? stroke.samples : null)
+      info.querySelector('strong').textContent = nearest
+        ? fmt(nearest.distanceTo(p)) + ' mm'
+        : '—'
+      info.querySelector('div').innerHTML = nearest
+        ? '<span>mm</span><span>坐标</span><span>差值</span>' +
+          axes
+            .map((a) => {
+              const k = a.toLowerCase()
+              return (
+                '<b>' +
+                a +
+                '</b><span>' +
+                fmt(nearest[k]) +
+                '</span><span>' +
+                signed(nearest[k] - p[k]) +
+                '</span>'
+              )
+            })
+            .join('')
+        : '暂无点线'
+    }
+    eye.aspect = aspect
+    eye.position.copy(p)
+    eye.quaternion.copy(pilot.orientation)
+    orientation.copy(pilot.orientation)
+    eye.updateProjectionMatrix()
+    eye.updateMatrixWorld()
+    marker.hidden = true
+    if (nearest) {
+      const q = nearest.clone().project(eye)
+      let state = nearest.distanceTo(p) < 1e-6 ? '与锚点重合' : '视野外'
+      if (Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1 && Math.abs(q.z) <= 1) {
+        marker.hidden = false
+        marker.style.left = (1 + q.x) * 50 + '%'
+        marker.style.top = (1 - q.y) * 50 + '%'
+        ray.set(p, nearest.clone().sub(p).normalize())
+        ray.far = p.distanceTo(nearest) - 0.001
+        const hidden = ray.intersectObjects(meshes, false).length > 0
+        state = hidden ? '被遮挡' : '视野内'
+        marker.classList.toggle('occluded', hidden)
+      }
+      info.querySelector('small').textContent = state
+    } else info.querySelector('small').textContent = ''
+    const dir = pilot.forward()
+    map.draw(p, dir, stroke, nearest)
+    el('.fp-position').textContent =
+      axes.map((a, i) => a + ' ' + fmt(p.getComponent(i))).join('   ') +
+      ' mm   ·   ' +
+      cursor.step +
+      ' mm/步   ·   偏航 / 俯仰 ' +
+      fmt((Math.atan2(dir.x, -dir.z) * 180) / Math.PI) +
+      '° / ' +
+      fmt((Math.asin(clamp(dir.y, -1, 1)) * 180) / Math.PI) +
+      '°'
+  }
+  fields()
+  focus()
+  frame()
+  return {
+    frame,
+    down,
+    up,
+    stop: () => pilot.clear(),
+    dispose() {
+      pilot.clear()
+      map.dispose()
+      root.remove()
+      document.body.classList.remove('flying')
+      s.eye = null
+      ctrl.enabled = true
+    },
+  }
+}

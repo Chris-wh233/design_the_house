@@ -95,7 +95,7 @@ export function scene(studio = false) {
     if (ctrl.enabled) ctrl.update()
     s.frame?.(Math.min((t - time) / 1000, 0.055))
     time = t
-    renderer.render(world, cam)
+    renderer.render(world, s.eye ?? cam)
   })
   return s
 }

@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
 
 // Each destination sample owns the millimetres per CSS pixel of its incoming span.
-export function rewindStroke(stroke, pixels) {
+export function rewindStroke(stroke, pixels, unit = 'px') {
   if (!stroke.active || !(pixels > 0) || !Number.isFinite(pixels)) return
   stroke.pending = null
   const { samples, pixelLengths, pinned } = stroke
@@ -9,7 +9,7 @@ export function rewindStroke(stroke, pixels) {
     const i = samples.length - 1
     const tip = new Vector3(...samples[i]),
       prev = new Vector3(...samples[i - 1])
-    const cost = tip.distanceTo(prev) / pixelLengths[i]
+    const cost = tip.distanceTo(prev) / (unit === 'mm' ? 1 : pixelLengths[i])
     if (cost > pixels + 1e-10) {
       samples[i] = tip.lerp(prev, pixels / cost).toArray()
       break

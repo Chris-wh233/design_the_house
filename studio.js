@@ -1,3 +1,5 @@
+import { flightView } from './studio/flight-view.js'
+import { turns } from './studio/flight.js'
 import { Rewind, rewindStroke } from './studio/rewind.js'
 import {
   Stroke,
@@ -277,7 +279,7 @@ export function studio(app, edit) {
     const label = $('[data-stroke]')
     if (label)
       label.textContent = !stroke.active
-        ? '等待起点'
+        ? '等待起点 · 双击或按 Enter 确认'
         : stroke.pending
           ? '临时连接 · Esc 取消定位'
           : (rewind.active && stroke.samples.length > 1
@@ -369,6 +371,7 @@ export function studio(app, edit) {
     onPrecision(i) {
       gesture.cancel()
       cursor.precision(i)
+      ;[settings.angle, settings.rate] = turns[i]
       overlay.updateFields()
     },
     onConfigure(k, v) {
@@ -377,7 +380,47 @@ export function studio(app, edit) {
       overlay.updateFields()
     },
   })
+  let flight = null
+  const settings = { axis: 'Y', span: 1000, size: 240, angle: 1, rate: 30 }
+  function enterFlight() {
+    if (mode !== 'freehand' || flight) return
+    if (!stroke.active) return toast('先在画布上双击或按 Enter 确认起点')
+    if (stroke.pending) {
+      focusCanvas()
+      return toast('请先按 Esc 取消临时连接，或续画到新位置')
+    }
+    stopInput()
+    cursor.locate(stroke.tip)
+    overlay.hideGuides()
+    if (quick) quick.visible = false
+    flight = flightView({
+      s,
+      model,
+      draft: m(),
+      index: geometryIndex,
+      stroke,
+      cursor,
+      pixel: pixel(stroke.tip),
+      settings,
+      refresh: updateStroke,
+      leave: leaveFlight,
+    })
+  }
+  function leaveFlight(commit) {
+    flight.stop()
+    if (commit) {
+      confirmStroke()
+      if (stroke.active) return
+    }
+    flight.dispose()
+    flight = null
+    if (quick) quick.visible = true
+    updateStroke()
+    changed()
+    focusCanvas()
+  }
   const stopInput = () => {
+    flight?.stop()
     rewind.stop()
     dragging = false
     clearHover()
@@ -388,6 +431,7 @@ export function studio(app, edit) {
     if (stroke.active) updateStroke()
   }
   const releaseInput = (e) => {
+    if (flight) return flight.up(e)
     if (isRewind(e) && rewind.active) {
       rewind.up(performance.now())
       updateStroke()
@@ -414,6 +458,7 @@ export function studio(app, edit) {
     clearHover()
   })
   s.frame = () => {
+    if (flight) return flight.frame()
     if (
       document.hidden ||
       $('dialog').open ||
@@ -645,6 +690,14 @@ export function studio(app, edit) {
     if (mode === 'freehand')
       html +=
         section('自由绘制') +
+        B(
+          'flight',
+          'Eye',
+          '第一人称绘制',
+          'line wide',
+          '确认起点后进入第一人称绘制',
+          !stroke.active,
+        ) +
         '<div class="tip" data-stroke></div><label>轨迹处理<select data-key="smooth">' +
         [
           [0, '原始轨迹'],
@@ -1159,6 +1212,8 @@ export function studio(app, edit) {
         fit()
         focusCanvas()
         return
+      case 'flight':
+        return enterFlight()
       case 'glb':
         return exportGlb()
       case 'inspect':
@@ -1298,7 +1353,11 @@ export function studio(app, edit) {
     action,
     reset,
     input,
+    get inFlight() {
+      return !!flight
+    },
     key(e) {
+      if (flight) return flight.down(e)
       if (e.key === 'Alt' && pointer) hover(pointer, true)
       if (
         e.key === 'Tab' &&
@@ -1353,6 +1412,7 @@ export function studio(app, edit) {
         gesture.cancel()
         motion.tick(performance.now())
         cursor.precision(+e.key)
+        ;[settings.angle, settings.rate] = turns[e.key]
         overlay.updateFields()
       }
       if (e.key === 'Enter') {
@@ -1373,6 +1433,8 @@ export function studio(app, edit) {
       if (e.key === 'Delete') remove()
     },
     dispose() {
+      flight?.dispose()
+      flight = null
       stopInput()
       document.removeEventListener('keyup', releaseInput)
       document.removeEventListener('focusin', focusChanged)

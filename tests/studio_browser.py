@@ -575,9 +575,118 @@ with sync_playwright() as pw:
     mouse.click(x,y)
     kb.press('d')
     assert state()==before
+    click('freehand')
+    locate(0,0)
+    click('flight')
+    fp_start=page.locator('.fp-position').inner_text()
+    kb.down('Enter')
+    kb.down('a')
+    fp_time=page.evaluate('''async ()=>{
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+      const start=await frame()
+      for(let i=0;i<11;i++)await frame()
+      return ((await frame())-start)/12
+    }''')
+    kb.up('a')
+    kb.up('Enter')
+    assert page.locator('.fp-position').inner_text()!=fp_start
+    assert page.locator('.fp-near strong').inner_text().endswith(' mm')
+    kb.press('Escape')
+    assert state()==before
+    print('First-person mixed stress, mean frame ms',fp_time)
     page.reload()
     assert data()['draft']==big['draft']
     assert not errors,errors
+    ctx.close()
+    # Fresh isolated profile for first-person keyboard and map controls.
+    ctx = browser.new_context(viewport={'width':1280, 'height':820})
+    ctx.route('**/*',serve)
+    page=ctx.new_page()
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.add_init_script('''window.writes=0
+        const set=Storage.prototype.setItem
+        Storage.prototype.setItem=function(...args){
+            window.writes++
+            return set.apply(this,args)
+        }''')
+    page.goto(url)
+    click('studio')
+    click('confirm:studio')
+    mouse,kb=page.mouse,page.keyboard
+    b=page.locator('canvas').bounding_box()
+    x,y=b['x']+b['width']/2,b['y']+b['height']/2
+    assert not page.locator('[data-go=flight]').count()
+    click('endpoint')
+    locate(0,0)
+    click('freehand')
+    flight_button=page.locator('[data-go=flight]')
+    assert flight_button.is_disabled()
+    locate(0,0)
+    before_fp=state()
+    click('flight')
+    hud=page.locator('.fp-position')
+    distance=page.locator('.fp-near strong')
+    assert hud.is_visible() and distance.inner_text()=='0.00 mm',errors
+    mouse.move(500,400)
+    mouse.down()
+    mouse.move(690,500)
+    mouse.up()
+    mouse.dblclick(650,450)
+    mouse.wheel(0,300)
+    assert distance.inner_text()=='0.00 mm'
+    kb.press('Enter')
+    assert distance.inner_text()=='10.00 mm' and '视野外' in page.locator('.fp-near').inner_text(), errors
+    page.locator('[data-settings]').click()
+    angle=page.locator('[data-param=angle]')
+    angle.fill('90')
+    angle.press('Enter')
+    kb.press('d')
+    kb.press('d')
+    assert page.locator('.fp-marker').is_visible(),errors
+    kb.press('a')
+    kb.press('Enter')
+    assert distance.inner_text()=='14.14 mm',hud.inner_text()
+    kb.press('w')
+    heading=hud.inner_text().split('俯仰')[-1]
+    kb.press('u')
+    assert distance.inner_text()=='10.00 mm' and heading==hud.inner_text().split('俯仰')[-1]
+    for axis in 'xzy':
+        kb.press(axis)
+        assert page.locator('.fp-axes [aria-pressed=true]').inner_text()==axis.upper()
+    mini=page.locator('.fp-map')
+    size=mini.bounding_box()['width']
+    page.locator('[data-resize="40"]').click()
+    assert mini.bounding_box()['width']>size
+    mini.click()
+    scale_text=page.locator('.fp-map output').inner_text()
+    for _ in range(5):
+        mouse.wheel(0,180)
+    page.wait_for_function("v=>document.querySelector('.fp-map output').innerText!==v",arg=scale_text)
+    kb.press('Enter')
+    assert distance.inner_text()=='14.14 mm'
+    kb.press('Control+z')
+    assert state()==before_fp
+    kb.press('Escape')
+    assert not hud.count() and state()==before_fp and '3 个采样点' in page.locator('[data-stroke]').inner_text()
+    click('flight')
+    kb.press('1')
+    kb.down('Enter')
+    page.wait_for_timeout(420)
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    last=hud.inner_text()
+    page.wait_for_timeout(150)
+    assert hud.inner_text()==last
+    kb.up('Enter')
+    kb.press('Control+Enter')
+    assert not hud.count() and state()[0]==before_fp[0]+1 and not errors,errors
+    assert len(draft()['curves'][0]['samples'])>3
+    kb.press('Control+z')
+    assert state()[1]==before_fp[1]
+    kb.press('Control+y')
+    committed=draft()
+    page.reload()
+    assert draft()==committed
+    print('First person steering, rewind, markers, map, focus and persistence OK')
     ctx.close()
     for failure in ['read','backup','invalid_curve','invalid_stroke']:
         raw = '  {broken fixture  '

@@ -142,6 +142,10 @@ export function anchorOverlay({
     }
   })
   return {
+    hideGuides() {
+      groundDot.visible = heightLine.visible = false
+      for (const line of axisLines) line.visible = false
+    },
     render(moving, model) {
       const w = canvas.clientWidth,
         h = canvas.clientHeight
