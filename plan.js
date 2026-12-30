@@ -136,7 +136,7 @@ export function plan(app) {
       html =
         back +
         (h
-          ? `<h2>${h.type === 'door' ? '门洞' : '窗洞'}属性</h2>${pair(field('width', '宽度', h.w, 200, length(w) - 60), field('pos', '距墙起点', h.x, 0, length(w)))}${h.type === 'door' ? pair(B('flip', 'FlipVertical', '开向', 'line'), B('reverse', 'FlipHorizontal', '铰链', 'line')) : ''}<p>沿墙拖动可更改位置。三维空间会保留实际开口。</p>`
+          ? `<h2>${h.type === 'door' ? '门洞' : '窗洞'}属性</h2>${pair(field('width', '宽度', h.w, 200, length(w) - 60), field('pos', '距墙起点', h.x, 0, length(w)))}${h.type === 'door' ? pair(B('flip', 'FlipVertical', '开向', 'line'), h.w > 1700 ? '' : B('reverse', 'FlipHorizontal', '铰链', 'line')) : ''}<p>沿墙拖动可更改位置。三维空间会保留实际开口。</p>`
           : `<h2>墙体属性</h2>${field('length', '墙体长度', length(w), 200, 80000)}${pair(field('height', '层高', d.height, 2200, 8000), field('thick', '墙厚', d.thick, 50, 600))}<p>拖动圆点调整端点，拖动墙身可平移。修改长度时保留起点。墙厚与层高应用于整个户型。</p>`) +
         B('delete', 'Trash2', h ? '删除洞口' : '删除墙体', 'line danger wide')
     }
@@ -563,7 +563,7 @@ export function plan(app) {
       let h = doc()
         .walls.find((w) => w.id === sel.wall)
         .holes.find((h) => h.id === sel.hole)
-      app.commit(() => (h[k] = !h))
+      app.commit(() => (h[k] = !h[k]))
     } else if (k === 'grid') grid = !grid
     else if (k === 'dims') dims = !dims
     else if (k === 'snap') snap = !snap

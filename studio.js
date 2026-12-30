@@ -1,4 +1,4 @@
-import { sweep } from './studio/sweep.js'
+import { sweep, sweepPath } from './studio/sweep.js'
 import { flightView } from './studio/flight-view.js'
 import { turns } from './studio/flight.js'
 import { Rewind, rewindStroke } from './studio/rewind.js'
@@ -26,6 +26,7 @@ import { AnchorMotion, ConfirmGesture, movementKey } from './studio/input.js'
 import { anchorOverlay } from './studio/overlay.js'
 import { blank, uid, clamp } from './geometry'
 import {
+  moveVertex,
   fitDraft,
   V,
   colors,
@@ -696,7 +697,15 @@ export function studio(app, edit) {
         section('顶点坐标') +
         pair(
           ...p.map((v, i) =>
-            field('p' + i, ['X', 'Y 高度', 'Z'][i], v, -60000, 60000, 1, ''),
+            field(
+              'p' + i,
+              ['X', 'Y 高度', 'Z'][i],
+              v,
+              -60000,
+              60000,
+              'any',
+              '',
+            ),
           ),
         ) +
         B('remove', 'Trash2', '移除顶点及关联面', 'line wide danger')
@@ -1124,13 +1133,14 @@ export function studio(app, edit) {
     redraw()
   }
   function sweepDialog(curve) {
+    const long = (curve ? curve.samples : stroke.samples)?.length > 801
     modal(
       '沿轨迹扫掠',
-      `<form id="sweep-form"><p>${curve ? '保留原曲线，生成独立网格。' : '完成当前整笔并生成网格，含已开启的镜像。'}闭合路径自动接缝，最多 801 个采样点。</p>
+      `<form id="sweep-form"><p>${curve ? '保留原曲线，生成独立网格。' : '完成当前整笔并生成网格，含已开启的镜像。'}闭合路径自动接缝，每次最多 801 个截面。</p>${long ? '<p>将简化扫掠副本，允许 0.5 mm 偏差，保留关键点和原轨迹。</p>' : ''}
     <label>截面<select name="profile"><option value="circle">圆形</option><option value="rect">矩形</option><option value="triangle">三角形</option><option value="quad">四边形</option></select></label>
     ${pair(...['a', 'b', 'c', 'd'].map((k) => field(k, k, 10, 0.1, 12000, 0.1)))}
     <label><input type="checkbox" name="caps" checked> 开放路径封口</label><p role="alert"></p>
-    <div class="actions"><button class="primary">确认扫掠</button></div></form>`,
+    <div class="actions"><button class="primary">${long ? '简化后扫掠' : '确认扫掠'}</button></div></form>`,
     )
     const form = $('#sweep-form'),
       kind = form.elements.profile
@@ -1173,7 +1183,11 @@ export function studio(app, edit) {
               : polygonVertices(sizes)
         if (!profile) throw Error('截面边长无法闭合')
         if (curve) {
-          const mesh = sweep(samples(evaluate(m(), curve)), profile, caps)
+          const mesh = sweep(
+            sweepPath(samples(evaluate(m(), curve)), curve.pinned),
+            profile,
+            caps,
+          )
           if (
             !app.commit(() =>
               m().faces.push({ ids: [], color: col, sweep: mesh }),
@@ -1185,7 +1199,10 @@ export function studio(app, edit) {
           if (stroke.samples.length < 2) throw Error('请先绘制轨迹')
           const draft = { points: [stroke.samples[0], stroke.samples.at(-1)] }
           const solid = sweep(
-            samples(evaluate(draft, stroke.definition(0, 1))),
+            sweepPath(
+              samples(evaluate(draft, stroke.definition(0, 1))),
+              stroke.pinned,
+            ),
             profile,
             caps,
           )
@@ -1453,7 +1470,10 @@ export function studio(app, edit) {
       menu()
     }
     if (/^p[0-2]$/.test(k) && vertex !== null) {
-      app.commit(() => (m().points[vertex][+k[1]] = v))
+      app.commit(() => {
+        if (!moveVertex(m(), vertex, +k[1], v))
+          toast('移动会破坏曲面或导致边界退化，已保留原位置')
+      })
       cursor.locate(V(m().points[vertex]), vertex)
       changed()
       redraw()

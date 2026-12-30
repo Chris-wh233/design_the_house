@@ -124,3 +124,25 @@ test('共享边的两侧同步更新', () => {
   const id = confirmVertex(m, v(0, 0, -50))
   assert.equal(m.faces.filter((f) => f.ids.includes(id)).length, 2)
 })
+
+import { moveVertex } from '../model.js'
+test('拆边后共线移动保持面定义，移出原边同步重建平面', () => {
+  const m = blank()
+  primitive(m, 'quad', [0, 0, 0], [400, 400, 400, 400], '#123456', 'XY')
+  const id = confirmVertex(m, v(0, -200, 0))
+  assert.ok(moveVertex(m, id, 0, 10.25))
+  assert.equal(m.faces[0].corners.length, 4)
+  assert.ok(moveVertex(m, id, 1, -300))
+  assert.equal(m.faces[0].corners, undefined)
+  assert.ok(triangles(m, m.faces[0]).some((p) => p.x === 10.25 && p.y === -300))
+})
+test('拆边后阻止破坏非共面曲面的移动', () => {
+  const m = blank()
+  primitive(m, 'quad', [0, 0, 0], [400, 400, 400, 400], '#123456', 'XY')
+  m.points[2][2] = 50
+  m.faces[0].method = 2
+  const id = confirmVertex(m, v(0, -200, 0))
+  const before = structuredClone(m)
+  assert.equal(moveVertex(m, id, 1, -300), false)
+  assert.deepEqual(m, before)
+})

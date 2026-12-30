@@ -12,7 +12,11 @@ function perpendicular(t) {
 }
 
 // The anchor lies on the first ring, not on the axis.
-export function helix(start, axis, { radius, pitch, turns, left }) {
+export function helix(
+  start,
+  axis,
+  { radius, pitch, turns, left, fit = false },
+) {
   check(
     [radius, pitch, turns].every(Number.isFinite) &&
       radius >= 0.1 &&
@@ -25,7 +29,7 @@ export function helix(start, axis, { radius, pitch, turns, left }) {
   const t = axis.clone().normalize(),
     u = perpendicular(t),
     v = t.clone().cross(u)
-  const count = Math.ceil(64 * turns)
+  const count = Math.min(fit ? 800 : Infinity, Math.ceil(64 * turns))
   return Array.from({ length: count }, (_, i) => {
     const f = (turns * (i + 1)) / count,
       a = f * tau * (left ? -1 : 1)
@@ -191,4 +195,40 @@ export function sweep(path, profile, caps = true) {
     )
   }
   return mesh
+}
+
+// Simplify only the mesh input. Stop early on noisy paths or tight tolerances.
+export function sweepPath(path, pinned = [], tolerance = 0.5) {
+  if (path.length <= 801) return path
+  const keep = [...new Set([0, ...pinned, path.length - 1])].sort(
+    (a, b) => a - b,
+  )
+  const spans = keep.slice(1).map((b, i) => [keep[i], b])
+  const line = new Line3(),
+    tmp = new Vector3()
+  let budget = 2_000_000
+  while (spans.length) {
+    check(keep.length <= 801, '关键点或弯折过多，请分段扫掠')
+    const [a, b] = spans.pop()
+    line.set(path[a], path[b])
+    let best = tolerance * tolerance,
+      index = -1
+    for (let i = a + 1; i < b; i++) {
+      check(--budget >= 0, '轨迹复杂，请分段扫掠')
+      const d = path[i].distanceToSquared(
+        line.distanceSq()
+          ? line.closestPointToPoint(path[i], true, tmp)
+          : path[a],
+      )
+      if (d > best) {
+        best = d
+        index = i
+      }
+    }
+    if (index >= 0) {
+      keep.push(index)
+      spans.push([a, index], [index, b])
+    }
+  }
+  return keep.sort((a, b) => a - b).map((i) => path[i])
 }

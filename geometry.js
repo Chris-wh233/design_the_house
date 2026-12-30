@@ -248,7 +248,25 @@ export function sample() {
   ].map(([name, color, x, y]) => ({ name, color, p: [x, y] }))
   return d
 }
+// Remember exact boundaries only within this project session.
+const roomHistory = new WeakMap()
+function boundaryKey(f) {
+  const ring = (ps) =>
+    ps
+      .map((p) => p.map((v) => Math.round(v * 100)).join(','))
+      .map((a, i, points) =>
+        [a, points[(i + 1) % points.length]].sort().join('/'),
+      )
+      .sort()
+      .join(';')
+  return [ring(f.ps), ...f.holes.map(ring).sort()].join('|')
+}
 export function roomsFor(d) {
+  const memory = roomHistory.get(d) ?? { current: [], missing: new Map() }
+  roomHistory.set(d, memory)
+  memory.current.forEach((key, i) => {
+    if (d.rooms[i]) memory.missing.set(key, d.rooms[i])
+  })
   let rs = regions(d.walls),
     mapped = []
   for (const meta of d.rooms) {
@@ -258,6 +276,14 @@ export function roomsFor(d) {
       mapped.push(f)
     }
   }
+  for (const f of rs)
+    if (!f.meta) {
+      const previous = memory.missing.get(boundaryKey(f))
+      if (previous && !mapped.some((r) => r.meta.name === previous.name)) {
+        f.meta = previous
+        mapped.push(f)
+      }
+    }
   let number = 1
   for (let f of rs)
     if (!f.meta) {
@@ -269,6 +295,10 @@ export function roomsFor(d) {
       }
       mapped.push(f)
     }
+  memory.current = mapped.map(boundaryKey)
+  for (const k of memory.current) memory.missing.delete(k)
+  while (memory.missing.size > 100)
+    memory.missing.delete(memory.missing.keys().next().value)
   d.rooms = mapped.map((f) => ({ ...f.meta, p: f.center }))
   return mapped
 }

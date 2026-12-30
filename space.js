@@ -166,6 +166,17 @@ export function entryYaw(r, x, z) {
   )
   return scores.indexOf(Math.max(...scores)) * step
 }
+export function walkEntry(d, rs, r, boxes) {
+  const [x, z] = r.center
+  if (canWalk(d, rs, x, z, boxes)) return [x, z]
+  for (let radius = 250; radius < 10000; radius += 250)
+    for (let j = 0; j < 16; j++) {
+      const u = x + Math.cos((j * Math.PI) / 8) * radius,
+        v = z + Math.sin((j * Math.PI) / 8) * radius
+      if (inRoom(r, [u, v]) && canWalk(d, rs, u, v, boxes)) return [u, v]
+    }
+  return null
+}
 export function space(app, arg) {
   const s = scene()
   if (!s) return unavailable(app)
@@ -251,22 +262,16 @@ export function space(app, arg) {
     ctrl.update()
   }
   function enter(i = 0) {
+    const r = app.rs[i] || app.rs[0]
+    const entry = walkEntry(d(), app.rs, r, boxes)
+    if (!entry) {
+      overview()
+      toast('该房间没有找到可站立的位置，请调整墙厚或家具摆放')
+      return
+    }
     walk = true
     visibility()
-    let r = app.rs[i] || app.rs[0],
-      [x, z] = r.center
-    if (!canWalk(d(), app.rs, x, z, boxes)) {
-      outer: for (let radius = 250; radius < 10000; radius += 250)
-        for (let j = 0; j < 16; j++) {
-          let u = x + Math.cos((j * Math.PI) / 8) * radius,
-            v = z + Math.sin((j * Math.PI) / 8) * radius
-          if (inRoom(r, [u, v]) && canWalk(d(), app.rs, u, v, boxes)) {
-            x = u
-            z = v
-            break outer
-          }
-        }
-    }
+    const [x, z] = entry
     cam.position.set(x, 1580, z)
     yaw = entryYaw(r, x, z)
     pitch = -0.17

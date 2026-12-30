@@ -73,3 +73,37 @@ test('十二圈 769 截面、12304 顶点网格', () => {
   assert.equal(mesh.vertices.length, 12304)
   assert.equal(mesh.indices.length, 24604 * 3)
 })
+
+import { sweepPath } from '../studio/sweep.js'
+test('13 圈和 100 圈螺旋可适配单次扫掠，端点与螺距保持', () => {
+  for (const turns of [13, 100]) {
+    const p = [
+      v(),
+      ...helix(v(), v(0, 1, 0), { turns, radius: 50, pitch: 40, fit: true }),
+    ]
+    assert.equal(p.length, 801)
+    assert.ok(p.at(-1).distanceTo(v(0, turns * 40, 0)) < 1e-6)
+    manifold(sweep(p, section))
+  }
+})
+test('简化仅影响网格输入，保留关键点和闭合点', () => {
+  const p = Array.from({ length: 2001 }, (_, i) =>
+    v(
+      100 * Math.cos((i * Math.PI) / 1000),
+      100 * Math.sin((i * Math.PI) / 1000),
+      0,
+    ),
+  )
+  const copy = sweepPath(p, [123])
+  assert.equal(p.length, 2001)
+  assert.ok(
+    copy.length < 801 && copy.includes(p[123]) && copy.at(-1) === p.at(-1),
+  )
+  manifold(sweep(copy, section))
+  assert.throws(() =>
+    sweepPath(
+      p,
+      p.map((_, i) => i),
+    ),
+  )
+})

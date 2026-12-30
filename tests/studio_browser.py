@@ -54,6 +54,16 @@ with sync_playwright() as pw:
                        input=json.dumps(draft()), text=True, check=True)
 
     old = data()
+    f=page.locator('[data-key=height]').first
+    f.fill('');f.press('Enter')
+    assert data()['height']==2800 and f.input_value()=='2800'
+    xy=page.evaluate("""()=>{let p=document.querySelector('#stage svg path[d*="A"]'),z=p.getPointAtLength(0),c=new DOMPoint(z.y/2,0).matrixTransform(p.getScreenCTM());return [c.x,c.y]}""")
+    page.mouse.click(*xy)
+    for k in ['flip','reverse']:
+        get=lambda:data()['walls'][1]['holes'][1][k]
+        v=get();click(k);assert get()!=v;click(k);assert get()==v
+    assert data()==old
+    page.reload()
     click('studio')
     click('confirm:studio')
     canvas = page.locator('canvas')
@@ -442,9 +452,9 @@ with sync_playwright() as pw:
     click('pick')
     mouse.click(x+160,y+113)
     field = page.locator('[data-key=p0]')
-    field.fill('345')
+    field.fill('345.25')
     field.press('Enter')
-    assert draft()['points'][-1][0] == 345
+    assert draft()['points'][-1][0] == 345.25
     edited = data()
     click('remove')
     assert len(draft()['points']) == 6

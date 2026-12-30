@@ -102,7 +102,7 @@ export function anchorOverlay({
     coordinates.forEach((el, i) => {
       if (document.activeElement !== el)
         el.value = anchor.position
-          ? Number(anchor.position.getComponent(i).toFixed(1))
+          ? Number(anchor.position.getComponent(i).toFixed(4))
           : ''
     })
     configs.forEach((el) => {
@@ -123,7 +123,7 @@ export function anchorOverlay({
       else
         el.value = anchor.position
           ? Number(
-              anchor.position.getComponent(+el.dataset.coordinate).toFixed(1),
+              anchor.position.getComponent(+el.dataset.coordinate).toFixed(4),
             )
           : ''
     } else if (el.dataset.config) {

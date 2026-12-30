@@ -8,7 +8,7 @@ import {
   fitsBackup,
 } from './project.js'
 import './style.css'
-import { sample, base, roomsFor, rectangle, clamp } from './geometry'
+import { sample, base, roomsFor, rectangle } from './geometry'
 import {
   $,
   B,
@@ -399,11 +399,29 @@ document.addEventListener('change', (e) => {
     view.input(k, e.target.checkValidity() ? e.target.valueAsNumber : NaN)
     return
   }
-  const v =
-    e.target.type === 'number'
-      ? clamp(Math.round(+e.target.value), +e.target.min, +e.target.max)
-      : e.target.value.trim()
-  if (e.target.type === 'number' && !$('dialog').open) e.target.value = v
+  const input = e.target
+  const numeric = input.type === 'number'
+  if (numeric) {
+    if ($('dialog').open) return
+    if (
+      !Number.isFinite(input.valueAsNumber) ||
+      input.validity.rangeOverflow ||
+      input.validity.rangeUnderflow
+    ) {
+      input.value = input.defaultValue
+      toast('请输入范围内的数值，已保留原值')
+      return
+    }
+  }
+  const v = numeric
+    ? input.step === 'any'
+      ? input.valueAsNumber
+      : Math.round(input.valueAsNumber)
+    : input.value.trim()
+  if (numeric) {
+    input.value = v
+    input.defaultValue = input.value
+  }
   if (k === 'title' && v) commit(() => (d.name = v))
   else if (!$('dialog').open) view.input(k, v)
 })

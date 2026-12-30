@@ -125,7 +125,7 @@ function miniMap(root, m, index, settings, focus, dirty) {
   )
   setAxis(settings.axis)
   resize()
-  function draw(p, dir, stroke, nearest, path, predicted) {
+  function draw(p, dir, stroke, nearest, path, predicted, eye) {
     const size = canvas.clientWidth
     if (!size) return
     const ratio = Math.min(2, devicePixelRatio),
@@ -231,7 +231,21 @@ function miniMap(root, m, index, settings, focus, dirty) {
       ctx.fillStyle = '#f6922833'
       ctx.beginPath()
       ctx.moveTo(0, 0)
-      ctx.arc(0, 0, c * 0.68, (-Math.PI * 75) / 360, (Math.PI * 75) / 360)
+      // Project the four frustum corner rays onto the current map plane.
+      const half = Math.tan((eye.fov * Math.PI) / 360)
+      const angles = [0]
+      for (const a of [-1, 1])
+        for (const b of [-1, 1]) {
+          const [dx, dy] = xy(
+            new Vector3(a * half * eye.aspect, b * half, -1)
+              .applyQuaternion(eye.quaternion)
+              .toArray(),
+          )
+          angles.push(Math.atan2(u * dy - v * dx, u * dx + v * dy))
+        }
+      const lo = Math.min(...angles),
+        hi = Math.max(...angles)
+      if (hi - lo < Math.PI) ctx.arc(0, 0, c * 0.68, lo, hi)
       ctx.fill()
       ctx.fillStyle = '#e27514'
       ctx.beginPath()
@@ -379,7 +393,7 @@ export function flightView({
       <label>半径 mm<input data-coil="radius" type="number" min=".1" max="60000" value="50" step="any" required></label>
       <label>螺距 mm / 圈<input data-coil="pitch" type="number" min="-60000" max="60000" value="40" step="any" required></label>
       <label>圈数<input data-coil="turns" type="number" min=".01" max="100" value="3" step="any" required></label>
-      <label><input data-left type="checkbox">反向旋转</label><button data-coil-add>从锚点追加</button>
+      <label><input data-left type="checkbox">反向旋转</label><button data-coil-add>从锚点追加</button><small>长螺旋按整段最多 800 步采样</small>
       </div>
       <div class="fp-row" data-sheet="assist" hidden>
       <label>方向<select data-direction><option value="">自由</option>${['X', 'Y', 'Z', '-X', '-Y', '-Z', 'pX', 'pY', 'pZ'].map((v, i) => '<option value="' + v + '">' + ['+X', '+Y', '+Z', '−X', '−Y', '−Z', 'YZ 面', 'XZ 面', 'XY 面'][i] + '</option>').join('')}</select></label>
@@ -499,7 +513,7 @@ export function flightView({
       return openSweep()
     }
     if (b?.hasAttribute('data-coil-add')) {
-      const params = { left: el('[data-left]').checked }
+      const params = { fit: true, left: el('[data-left]').checked }
       for (const field of root.querySelectorAll('[data-coil]')) {
         if (!field.reportValidity()) return
         params[field.dataset.coil] = field.valueAsNumber
@@ -707,7 +721,7 @@ export function flightView({
     } else info.querySelector('small').textContent = ''
     const dir = eye.getWorldDirection(new Vector3())
     const predicted = tools.update(dir, nearest)
-    map.draw(p, dir, stroke, nearest, pilot.path, predicted)
+    map.draw(p, dir, stroke, nearest, pilot.path, predicted, eye)
     el('.fp-position').textContent =
       (rear
         ? '回头观察 · '

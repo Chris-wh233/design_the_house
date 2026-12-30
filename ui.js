@@ -206,7 +206,7 @@ export const field = (
   step = 10,
   unit = 'mm',
 ) =>
-  `<label>${label}<div class="field"><input data-key="${k}" type="number" min="${min}" max="${max}" step="${step}" value="${Math.round(v)}"><small>${unit}</small></div></label>`
+  `<label>${label}<div class="field"><input data-key="${k}" type="number" min="${min}" max="${max}" step="${step}" value="${step === 'any' ? v : Math.round(v)}"><small>${unit}</small></div></label>`
 export const nameField = (v, k = 'name', label = '名称') =>
   `<label>${label}<input data-key="${k}" maxlength="26" value="${esc(v)}"></label>`
 export const pair = (...vals) => `<div class="pair">${vals.join('')}</div>`

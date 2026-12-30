@@ -138,3 +138,29 @@ test('漫游初始朝向能看见客餐厅远端', () => {
     yaw = entryYaw(room, x, z)
   assert.ok(inRoom(room, [x - 4800 * Math.sin(yaw), z - 4800 * Math.cos(yaw)]))
 })
+
+import { walkEntry } from '../space.js'
+test('拆墙再补回原边界时恢复次卧名称与颜色', () => {
+  const d = sample()
+  roomsFor(d)
+  d.rooms[2].name = '书房'
+  d.rooms[2].color = 7
+  const [divider] = d.walls.splice(4, 1)
+  roomsFor(d)
+  d.walls.push(divider)
+  const r = roomsFor(d).find((f) => inRoom(f, [6100, 1800]))
+  assert.equal(r.meta.name, '书房')
+  assert.equal(r.meta.color, 7)
+})
+test('无站位时拒绝漫游，中心被占时另找合法位置', () => {
+  const d = { ...base(), walls: rectangle(0, 0, 800, 800), thick: 600 }
+  const rs = roomsFor(d)
+  assert.equal(walkEntry(d, rs, rs[0], []), null)
+  d.walls = box()
+  const rooms = roomsFor(d)
+  const boxes = [
+    { min: { x: 3400, y: 0, z: 2200 }, max: { x: 3600, y: 900, z: 2600 } },
+  ]
+  const p = walkEntry(d, rooms, rooms[0], boxes)
+  assert.ok(p && canWalk(d, rooms, ...p, boxes))
+})

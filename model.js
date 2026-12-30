@@ -419,3 +419,55 @@ export function fitDraft(m, index) {
     span = Math.max(1120, box.getSize(new T.Vector3()).length())
   return { v, span }
 }
+
+// Validate every incident subdivided face before changing shared geometry.
+export function moveVertex(m, id, axis, value) {
+  const p = m.points[id].slice()
+  p[axis] = value
+  const points = m.points.slice()
+  points[id] = p
+  const rebuild = []
+  for (const face of m.faces) {
+    if (!face.corners || !face.ids.includes(id)) continue
+    const ring = face.ids.map((i) => V(points[i]))
+    let a = ring.findIndex((_, i) => face.corners.includes(face.ids[i]))
+    let changed = false
+    for (let i = 0; i < face.corners.length; i++) {
+      let b = (a + 1) % ring.length
+      while (b !== a && !face.corners.includes(face.ids[b]))
+        b = (b + 1) % ring.length
+      const line = new T.Line3(ring[a], ring[b])
+      if (line.distance() < 1e-6) return false
+      let last = 0
+      for (let j = (a + 1) % ring.length; j !== b; j = (j + 1) % ring.length) {
+        const t = line.closestPointToPointParameter(ring[j], false)
+        if (
+          t <= last ||
+          t >= 1 ||
+          line.at(t, new T.Vector3()).distanceTo(ring[j]) > 1e-6
+        )
+          changed = true
+        last = t
+      }
+      a = b
+    }
+    if (!changed) continue
+    const normal = new T.Vector3()
+    ring.forEach((v, i) =>
+      normal.add(v.clone().cross(ring[(i + 1) % ring.length])),
+    )
+    if (!normal.lengthSq()) return false
+    normal.normalize()
+    if (ring.some((v) => Math.abs(v.clone().sub(ring[0]).dot(normal)) > 1e-6))
+      return false
+    if (
+      triangles({ points }, { ids: face.ids }).length !==
+      3 * (ring.length - 2)
+    )
+      return false
+    rebuild.push(face)
+  }
+  m.points[id] = p
+  for (const f of rebuild) delete f.corners
+  return true
+}
