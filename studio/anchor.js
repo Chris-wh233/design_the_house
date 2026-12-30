@@ -34,9 +34,7 @@ export function planePoint(camera, target, ndc, plane, position = null) {
     new T.Plane().setFromNormalAndCoplanarPoint(normal, base),
     new T.Vector3(),
   )
-  return p && p.toArray().every((v) => Math.abs(v) <= LIMIT)
-    ? p
-    : null
+  return p && p.toArray().every((v) => Math.abs(v) <= LIMIT) ? p : null
 }
 
 export function dockWorld(camera, target, width, height) {
@@ -56,7 +54,7 @@ export function cameraDirection(camera, keys, shift = false) {
   camera.updateMatrixWorld()
   const direction = new T.Vector3(
     Number(keys.has('d')) - Number(keys.has('a')),
-    keys.has('space') ? (shift ? -1 : 1) : 0,
+    (keys.has('space') ? (shift ? -1 : 1) : 0) - Number(keys.has('down')),
     Number(keys.has('s')) - Number(keys.has('w')),
   )
   return direction

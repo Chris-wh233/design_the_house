@@ -160,3 +160,51 @@ test('大量采样的镜像保持原轨迹，平面内不重复', () => {
   f.stroke.clear()
   assert.equal(f.stroke.mirror, null)
 })
+
+test('滚转保持前向、改变局部抬头方向，整圈与归零均可恢复', () => {
+  const f = make()
+  const tap = (k) => {
+    f.down(k, 0)
+    f.up(k, 20)
+  }
+  tap('q')
+  assert.ok(Math.abs(f.rollAngle() - 90) < 1e-8)
+  close(f.forward(), v(0, 0, -1))
+  tap('w')
+  close(f.forward(), v(-1, 0, 0))
+  f.levelRoll()
+  close(f.forward(), v(-1, 0, 0))
+  assert.ok(Math.abs(f.rollAngle()) < 1e-8)
+  const before = f.orientation.clone()
+  for (let i = 0; i < 4; i++) tap('e')
+  assert.ok(f.orientation.angleTo(before) < 1e-6)
+  assert.equal(f.stroke.samples.length, 1)
+})
+test('垂直姿态及滚转独立灵敏度，长按与释放保持帧率无关', () => {
+  for (const fps of [30, 60, 144]) {
+    const f = make()
+    f.setAngles(30, 60)
+    f.rotate(1, 0, 30)
+    const d = f.forward()
+    f.settings.rollAngle = 7
+    f.settings.rollRate = 50
+    f.down('e', 0)
+    for (let i = 1; i <= fps; i++) f.tick((1250 * i) / fps)
+    f.up('e', 1250)
+    f.tick(5000)
+    assert.ok(Math.abs(f.rollAngle() + 57) < 1e-6)
+    f.levelRoll()
+    close(d, f.forward())
+    assert.ok(Math.abs(f.rollAngle()) < 1e-6)
+  }
+})
+test('同时俯仰偏航滚转的持续姿态与刷新率无关', () => {
+  const run = (fps) => {
+    const f = make()
+    for (const k of ['w', 'a', 'q']) f.down(k, 0)
+    for (let i = 1; i <= fps; i++) f.tick((1250 * i) / fps)
+    assert.equal(f.stroke.samples.length, 1)
+    return f.orientation
+  }
+  assert.ok(run(30).angleTo(run(144)) < 1e-6)
+})

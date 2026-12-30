@@ -5,7 +5,14 @@ import { MAX_SAMPLES } from './brushes/freehand.js'
 import { LIMIT, PRECISION } from './anchor.js'
 
 export const turns = { 1: [0.1, 5], 2: [1, 30], 3: [5, 90] }
-const axes = { w: [1, 0], s: [-1, 0], a: [0, 1], d: [0, -1] }
+const axes = {
+  q: [0, 0, 1],
+  e: [0, 0, -1],
+  w: [1, 0],
+  s: [-1, 0],
+  a: [0, 1],
+  d: [0, -1],
+}
 
 // All rotation is relative to the eye. The orientation never depends on
 // the direction of the span being removed, even at a vertical tangent.
@@ -19,6 +26,7 @@ export class Flight {
     this.warning = warning
     this.keys = new Map()
     this.last = 0
+    this.heading = 0
     this.entry = orientation.clone()
     this.path = FlightPath.open(stroke)
     this.target = null
@@ -86,6 +94,7 @@ export class Flight {
   }
   rotate(x, y, degrees) {
     if (!x && !y) return
+    this.updateHeading()
     this.target = null
     if (this.constraint) {
       if (this.constraint.startsWith('p')) {
@@ -111,6 +120,30 @@ export class Flight {
       )
       .normalize()
   }
+  updateHeading(d = this.forward()) {
+    if (Math.hypot(d.x, d.z) > 1e-8) this.heading = Math.atan2(d.x, -d.z)
+  }
+  rollAngle() {
+    const d = this.forward()
+    this.updateHeading(d)
+    const right = new Vector3(Math.cos(this.heading), 0, Math.sin(this.heading))
+    const up = right.clone().cross(d).normalize()
+    const local = new Vector3(1, 0, 0).applyQuaternion(this.orientation)
+    return (Math.atan2(local.dot(up), local.dot(right)) * 180) / Math.PI
+  }
+  roll(degrees) {
+    this.orientation
+      .multiply(
+        new Quaternion().setFromAxisAngle(
+          new Vector3(0, 0, 1),
+          MathUtils.degToRad(degrees),
+        ),
+      )
+      .normalize()
+  }
+  levelRoll() {
+    this.roll(-this.rollAngle())
+  }
   angles() {
     const d = this.forward()
     return [
@@ -118,7 +151,8 @@ export class Flight {
       MathUtils.radToDeg(Math.asin(MathUtils.clamp(d.y, -1, 1))),
     ]
   }
-  setAngles(yaw, pitch) {
+  setAngles(yaw, pitch, roll = this.rollAngle()) {
+    this.heading = MathUtils.degToRad(yaw)
     this.constrain('')
     this.target = null
     this.orientation.setFromAxisAngle(
@@ -131,12 +165,13 @@ export class Flight {
         MathUtils.degToRad(pitch),
       ),
     )
+    this.roll(roll)
   }
   home(entry) {
     this.constrain('')
     this.target = null
     if (entry) this.orientation.copy(this.entry)
-    else this.setAngles(this.angles()[0], 0)
+    else this.setAngles(this.angles()[0], 0, 0)
   }
   lock(hit) {
     if (!hit) return false
@@ -233,13 +268,37 @@ export class Flight {
     this.tick(now)
     if (!axes[k]) for (const key of ['u', 'i', 'enter']) this.keys.delete(key)
     this.keys.set(k, now + 250)
-    if (axes[k]) this.rotate(...axes[k], this.settings.angle)
+    if (axes[k]?.[2])
+      this.roll(axes[k][2] * (this.settings.rollAngle ?? this.settings.angle))
+    else if (axes[k]) this.rotate(...axes[k], this.settings.angle)
     else this.move(k, this.cursor.step)
   }
   up(k, now) {
     this.tick(now)
     this.keys.delete(k)
     if (!axes[k]) this.velocity = 0
+  }
+  steer(x, y, z, dt) {
+    const angle = this.settings.rate * dt
+    const roll = z * (this.settings.rollRate ?? this.settings.rate) * dt
+    if (!roll || this.constraint || (!x && !y)) {
+      this.rotate(x, y, angle)
+      if (roll) this.roll(roll)
+      return
+    }
+    this.updateHeading()
+    this.target = null
+    const axis = new Vector3(x, y, 0).normalize().multiplyScalar(angle)
+    axis.z = roll
+    const degrees = axis.length()
+    this.orientation
+      .multiply(
+        new Quaternion().setFromAxisAngle(
+          axis.normalize(),
+          MathUtils.degToRad(degrees),
+        ),
+      )
+      .normalize()
   }
   tick(now) {
     // Integrate separately at every key's hold threshold. Split slow frames
@@ -250,6 +309,7 @@ export class Flight {
       let end = now,
         x = 0,
         y = 0,
+        z = 0,
         move = 0
       for (const [k, start] of this.keys) {
         if (start > t) {
@@ -259,13 +319,14 @@ export class Flight {
         if (axes[k]) {
           x += axes[k][0]
           y += axes[k][1]
+          z += axes[k][2] || 0
         } else move = k
       }
       if (move === 'enter' && (x || y)) end = Math.min(end, t + 1000 / 60)
       const dt = (end - t) / 1000
-      this.rotate(x, y, (this.settings.rate * dt) / 2)
+      this.steer(x, y, z, dt / 2)
       if (move) this.move(move, this.cursor.speed * dt, dt)
-      this.rotate(x, y, (this.settings.rate * dt) / 2)
+      this.steer(x, y, z, dt / 2)
       t = end
     }
   }

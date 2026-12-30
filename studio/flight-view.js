@@ -1,3 +1,4 @@
+import { bindings, Controls, configure } from './bindings.js'
 import { helix } from './sweep.js'
 import { MAX_SAMPLES } from './brushes/freehand.js'
 import { flightPanels, flightTools } from './flight-tools.js'
@@ -386,7 +387,7 @@ export function flightView({
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
         <button data-tab="coil">螺旋</button><button data-sweep>扫掠</button><button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
         <button data-tab="precision">精确 L</button><button data-tab="target">目标 F</button>
-        <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-tab="keys">按键帮助</button>
+        <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-tab="keys">按键帮助</button><button data-bindings>快捷键</button>
       </div>
       ${flightPanels}
       <div class="fp-row" data-sheet="coil" hidden>
@@ -407,6 +408,8 @@ export function flightView({
       </div>
       <div class="fp-settings" data-sheet="settings" hidden>
         ${field('angle', '转向 °', 0.01, 180)}${field('rate', '转速 °/s', 0.1, 720)}${field('step', '步长 mm', 0.1, 10000)}${field('speed', '速度 mm/s', 0.1, 10000)}
+        ${field('rollAngle', '滚转 °', 0.01, 180)}${field('rollRate', '滚转 °/s', 0.1, 720)}
+        <button data-link-roll>跟随转向速度</button>
         <label><input type="checkbox" data-history>计入当前原始轨迹，排除末端 20 mm</label>
       </div>
       <div class="fp-guide" data-sheet="keys" hidden>按住 R 回头　W/S 抬头与低头　A/D 左右转向　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
@@ -462,7 +465,13 @@ export function flightView({
   function fields() {
     for (const input of root.querySelectorAll('[data-param]')) {
       const k = input.dataset.param
-      input.value = settings[k] ?? cursor[k]
+      input.value =
+        settings[k] ??
+        (k === 'rollAngle'
+          ? settings.angle
+          : k === 'rollRate'
+            ? settings.rate
+            : cursor[k])
     }
     for (const b of root.querySelectorAll('[data-level]'))
       b.classList.toggle('on', Number(b.dataset.level) === cursor.mode)
@@ -508,6 +517,20 @@ export function flightView({
   root.oncontextmenu = (e) => e.preventDefault()
   root.onclick = (e) => {
     const b = e.target.closest('button')
+    if (b?.hasAttribute('data-link-roll')) {
+      delete settings.rollAngle
+      delete settings.rollRate
+      fields()
+      focus()
+      return
+    }
+    if (b?.hasAttribute('data-bindings')) {
+      stop()
+      return configure('flight', () => {
+        hints()
+        focus()
+      })
+    }
     if (b?.hasAttribute('data-sweep')) {
       pilot.clear()
       focus()
@@ -556,8 +579,35 @@ export function flightView({
     if (!e.target.closest('input,label,select')) focus()
   }
   root.onfocusin = (e) => {
-    if (e.target !== root) pilot.clear()
+    if (e.target !== root) stop()
   }
+  const keys = new Controls('flight')
+  function stop() {
+    keys.clear()
+    pilot.clear()
+  }
+  function hints() {
+    const k = bindings.flight
+    el('.fp-primary strong').textContent =
+      k.enter + ' 前进　' + k.u + ' 回撤　' + k.i + ' 恢复'
+    el('[data-cmd=restore]').textContent = '恢复 ' + k.i
+    el('.fp-guide').textContent =
+      k.w +
+      '/' +
+      k.s +
+      ' 抬头低头　' +
+      k.a +
+      '/' +
+      k.d +
+      ' 左右转向　' +
+      k.q +
+      '/' +
+      k.e +
+      ' 逆时针/顺时针滚转　' +
+      k.level +
+      ' 滚转归零　R 回头　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放'
+  }
+  hints()
   const key = (e) =>
     e.code?.startsWith('Key')
       ? e.code.slice(3).toLowerCase()
@@ -599,6 +649,7 @@ export function flightView({
       if (k === 'b') pin()
       else {
         pilot.clear()
+        keys.clear()
         pilot.rear = true
       }
       frame()
@@ -613,29 +664,25 @@ export function flightView({
       return
     }
     if (
-      ![
-        'w',
-        'a',
-        's',
-        'd',
-        'enter',
-        'u',
-        'i',
-        'x',
-        'y',
-        'z',
-        '1',
-        '2',
-        '3',
-        ' ',
-      ].includes(k)
+      e.key === 'Tab' ||
+      e.isComposing ||
+      !/^Key[A-Z]$|^Digit[0-9]$|^Arrow(Up|Down|Left|Right)$|^Space$|^(Numpad)?Enter$/.test(
+        e.code,
+      )
     )
       return
     e.preventDefault()
     if (e.repeat) return
-    if ('xyz'.includes(k)) map.setAxis(k.toUpperCase())
-    else if ('123'.includes(k)) level(+k)
-    else if (k !== ' ') pilot.down(k, performance.now())
+    if (['x', 'y', 'z'].includes(k)) map.setAxis(k.toUpperCase())
+    else if (['1', '2', '3'].includes(k)) level(+k)
+    else {
+      const action = keys.down(e)
+      if (action === 'level') {
+        pilot.keys.delete('q')
+        pilot.keys.delete('e')
+        pilot.levelRoll()
+      } else if (action) pilot.down(action, performance.now())
+    }
     frame()
   }
   function up(e) {
@@ -643,8 +690,9 @@ export function flightView({
       pilot.rear = false
       frame()
     }
-    if (pilot.keys.has(key(e))) {
-      pilot.up(key(e), performance.now())
+    for (const action of keys.up(e)) {
+      if (!pilot.keys.has(action)) continue
+      pilot.up(action, performance.now())
       frame()
     }
   }
@@ -738,6 +786,8 @@ export function flightView({
       fmt((Math.atan2(dir.x, -dir.z) * 180) / Math.PI) +
       '° / ' +
       fmt((Math.asin(clamp(dir.y, -1, 1)) * 180) / Math.PI) +
+      '° · 滚转 ' +
+      fmt(pilot.rollAngle()) +
       '°'
   }
   fields()
@@ -747,7 +797,7 @@ export function flightView({
     frame,
     down,
     up,
-    stop: () => pilot.clear(),
+    stop,
     dispose() {
       pilot.clear()
       for (const { grid } of grids) {

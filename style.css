@@ -1209,3 +1209,8 @@ dialog:has(.guide) { width: min(610px,94vw); }
   #top [data-go="measure"] svg, #top [data-go="newDraft"] svg {display:none;}
   #top .float button {padding-inline:4px;}
 }
+.bind-list { max-height:44vh; overflow:auto; }
+.bind-list > div { display:grid; grid-template-columns:1fr 120px 60px; align-items:center; gap:6px; margin:5px 0; }
+.bind-list button { height:32px; font-size:13px; }
+.bind-list + [role=status] { min-height:20px; color:#a44a18; }
+.fp-settings button { align-self:end; color:var(--g); }

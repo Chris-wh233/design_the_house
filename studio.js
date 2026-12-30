@@ -1,3 +1,4 @@
+import { bindings, Controls, configure } from './studio/bindings.js'
 import { ruler } from './ruler.js'
 import { sweep, sweepPath } from './studio/sweep.js'
 import { flightView } from './studio/flight-view.js'
@@ -287,7 +288,7 @@ export function studio(app, edit) {
     updateStroke()
     return stroke.samples.length > 1
   })
-  const isRewind = (e) => e.code === 'KeyU' || e.key?.toLowerCase() === 'u'
+  const freeKeys = new Controls('free')
   function updateStroke() {
     displayStroke(stroke, stroke.pending ? pixel(stroke.pending) : 1)
     if (mode !== 'freehand') return
@@ -457,6 +458,7 @@ export function studio(app, edit) {
     focusCanvas()
   }
   const stopInput = () => {
+    freeKeys.clear()
     flight?.stop()
     rewind.stop()
     dragging = false
@@ -469,9 +471,15 @@ export function studio(app, edit) {
   }
   const releaseInput = (e) => {
     if (flight) return flight.up(e)
-    if (isRewind(e) && rewind.active) {
-      rewind.up(performance.now())
-      updateStroke()
+    if (mode === 'freehand') {
+      for (const id of freeKeys.up(e)) {
+        if (id === 'u') {
+          if (rewind.active) rewind.up(performance.now())
+        } else motion.up(id, false, performance.now())
+        updateStroke()
+      }
+      if (e.key === 'Alt' && pointer) hover(pointer, false)
+      return
     }
     if (e.key === 'Alt' && pointer) hover(pointer, false)
     const k = movementKey(e)
@@ -664,7 +672,7 @@ export function studio(app, edit) {
   function menu() {
     tools()
     $('#top').innerHTML = controls(
-      `<div class="float end">${B('measure', 'Ruler', '量距', measuring ? 'on' : '', '两点量距')}${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
+      `<div class="float end">${B('bindings', 'Keyboard', '', '', '快捷键设置')}${B('measure', 'Ruler', '量距', measuring ? 'on' : '', '两点量距')}${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
     )
     $('#foot').innerHTML = bottom()
     let hh =
@@ -686,7 +694,7 @@ export function studio(app, edit) {
                 : '单击定位 · Enter / 双击落笔'
     if (mode === 'freehand')
       hh = stroke.active
-        ? '拖动或按键续画 · U 回撤 · Enter / 双击完成'
+        ? `拖动或按键续画 · ${bindings.free.u} 回撤 · Enter / 双击完成`
         : 'Enter / 双击确认自由曲线起点'
     if (measuring) hh = '点两处量距 · Esc 退出'
     $('#hint').innerHTML =
@@ -784,7 +792,9 @@ export function studio(app, edit) {
               '</option>',
           )
           .join('') +
-        '</select></label><details><summary>按住 U 回撤速度（像素/秒）</summary>' +
+        '</select></label><details><summary>按住 ' +
+        bindings.free.u +
+        ' 回撤速度（像素/秒）</summary>' +
         pair(
           ...rewind.rates.map((v, i) =>
             field(
@@ -798,7 +808,18 @@ export function studio(app, edit) {
             ),
           ),
         ) +
-        '</details><p>轻按 U 沿原轨迹回退一个等效像素，长按加速，松开即停。确认起点后，左拖或按方向键组续画，松开暂停。单击预览虚线，继续绘制会接入该位置。Esc 先取消定位，再取消整条。Enter 或双击完成。</p>'
+        '</details><p>轻按 ' +
+        bindings.free.u +
+        ' 沿原轨迹回退一个等效像素，长按加速，松开即停。确认起点后，左拖或按 ' +
+        [
+          bindings.free.w,
+          bindings.free.s,
+          bindings.free.a,
+          bindings.free.d,
+          bindings.free.space,
+          bindings.free.down,
+        ].join(' / ') +
+        ' 依次向前、后、左、右、上、下续画，松开暂停。单击预览虚线，继续绘制会接入该位置。Esc 先取消定位，再取消整条。Enter 或双击完成。</p>'
     if (['curve', 'arc', 'line3', 'endpoint', 'freehand'].includes(mode))
       html +=
         section('绘制平面') +
@@ -1388,6 +1409,12 @@ export function studio(app, edit) {
         return
       case 'sweep':
         return sweepDialog(m().curves.find((c) => c.id === editing))
+      case 'bindings':
+        stopInput()
+        return configure('free', () => {
+          menu()
+          focusCanvas()
+        })
       case 'flight':
         return enterFlight()
       case 'glb':
@@ -1467,6 +1494,7 @@ export function studio(app, edit) {
         return
       }
       default:
+        freeKeys.clear()
         rewind.stop()
         if (k === 'end') stroke.clear()
         else if (k !== 'freehand' && stroke.active) {
@@ -1580,25 +1608,32 @@ export function studio(app, edit) {
       )
         return
       if (measuring) return
-      if (isRewind(e) && stroke.active) {
+      const actionKey = mode === 'freehand' ? freeKeys.down(e) : movementKey(e)
+      if (actionKey === 'u' && stroke.active) {
         e.preventDefault()
         if (!e.repeat) {
-          stopInput()
+          motion.clear()
+          gesture.cancel()
+          dragging = false
+          mouse = null
+          validClick = false
           rewind.down(performance.now())
         }
         return
       }
-      const k = movementKey(e)
-      if (k) {
+      const k = actionKey
+      if (k && k !== 'u') {
         if (rewind.active) {
           e.preventDefault()
           return
         }
         e.preventDefault()
-        if (!e.repeat) motion.down(k, e.shiftKey, performance.now())
+        if (!e.repeat)
+          motion.down(k, mode !== 'freehand' && e.shiftKey, performance.now())
         return
       }
-      if (e.key === 'Shift') motion.setShift(e.shiftKey, performance.now())
+      if (mode !== 'freehand' && e.key === 'Shift')
+        motion.setShift(e.shiftKey, performance.now())
       if (e.repeat) return
       if (mode === 'line3' && /^[xyz]$/i.test(e.key)) {
         e.preventDefault()

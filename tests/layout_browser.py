@@ -54,6 +54,7 @@ with sync_playwright() as pw:
     for w,h in sizes:
         resize(w,h)
         print('Tool rail and overlays', w, h)
+        assert page.locator("#top").evaluate("e=>e.scrollWidth<=e.clientWidth+1"),w
         assert page.locator('#tools').evaluate('e=>e.scrollHeight<=e.clientHeight+1')
         separate('.axis','#hint .float')
         separate('.spatial-anchor','#hint .float')
