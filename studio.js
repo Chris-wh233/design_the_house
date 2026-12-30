@@ -1,3 +1,4 @@
+import { ruler } from './ruler.js'
 import { sweep, sweepPath } from './studio/sweep.js'
 import { flightView } from './studio/flight-view.js'
 import { turns } from './studio/flight.js'
@@ -130,7 +131,12 @@ export function studio(app, edit) {
             '</strong>'
           )
         })
-        .join('')
+        .join('') +
+      (base
+        ? '<strong style="grid-column:1/-1">直距 ' +
+          fmt(hit.position.distanceTo(cursor.position)) +
+          ' mm</strong>'
+        : '')
     const b = canvas.getBoundingClientRect()
     const place = (x, size, limit) =>
       Math.max(0, x + size + 20 <= limit ? x + 20 : x - size - 20) + 'px'
@@ -255,6 +261,16 @@ export function studio(app, edit) {
     showHit()
     return hits[index]
   }
+  let measuring = false
+  const tape = ruler($('#stage'), (p) => {
+    const v = new T.Vector3(...p).project(cam)
+    return Math.abs(v.z) > 1
+      ? null
+      : [
+          ((1 + v.x) * canvas.clientWidth) / 2,
+          ((1 - v.y) * canvas.clientHeight) / 2,
+        ]
+  })
   const cursor = new SpatialAnchor(),
     gesture = new ConfirmGesture()
   canvas.tabIndex = 0
@@ -494,6 +510,7 @@ export function studio(app, edit) {
       }
     } else if (rewind.active) rewind.tick(performance.now())
     else motion.tick(performance.now())
+    if (measuring) tape.draw()
     overlay.render(motion.active || rewind.active, model)
   }
   function fit() {
@@ -526,6 +543,8 @@ export function studio(app, edit) {
     ctrl.update()
   }
   function reset() {
+    measuring = false
+    tape.clear()
     stroke.clear()
     updateStroke()
     axis = editing = start = control = vertex = selected = null
@@ -645,7 +664,7 @@ export function studio(app, edit) {
   function menu() {
     tools()
     $('#top').innerHTML = controls(
-      `<div class="float end">${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
+      `<div class="float end">${B('measure', 'Ruler', '量距', measuring ? 'on' : '', '两点量距')}${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
     )
     $('#foot').innerHTML = bottom()
     let hh =
@@ -669,6 +688,7 @@ export function studio(app, edit) {
       hh = stroke.active
         ? '拖动或按键续画 · U 回撤 · Enter / 双击完成'
         : 'Enter / 双击确认自由曲线起点'
+    if (measuring) hh = '点两处量距 · Esc 退出'
     $('#hint').innerHTML =
       `<div class="axis"><b style="color:#b05632">X</b>　<b style="color:#517936">Y 高度</b>　<b style="color:#3969ae">Z</b>　·　mm</div><div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''}<span class="rotate-tip"> · Shift+左拖或右拖旋转</span></div>`
     let draft = m(),
@@ -1058,7 +1078,7 @@ export function studio(app, edit) {
   })
   canvas.addEventListener('pointermove', (e) => {
     gesture.moved(e.clientX, e.clientY)
-    if (stroke.active && mouse && e.buttons === 1) {
+    if (!measuring && stroke.active && mouse && e.buttons === 1) {
       const dx = e.clientX - mouse[0],
         dy = e.clientY - mouse[1]
       if (!dragging && Math.hypot(dx, dy) <= 5) return
@@ -1087,7 +1107,8 @@ export function studio(app, edit) {
       clearHover()
       return
     }
-    hover(e)
+    if (measuring) tape.move(location(e)?.position.toArray())
+    else hover(e)
   })
   canvas.addEventListener('pointerup', (e) => {
     if (dragging) {
@@ -1107,6 +1128,10 @@ export function studio(app, edit) {
   canvas.addEventListener('click', (e) => {
     if (e.button !== 0 || !validClick) return
     validClick = false
+    if (measuring) {
+      if (e.detail < 2) tape.pick(location(e)?.position.toArray())
+      return
+    }
     gesture.click(e.clientX, e.clientY, e.detail, () => position(e), confirm)
   })
   canvas.addEventListener('pointercancel', stopInput)
@@ -1334,6 +1359,23 @@ export function studio(app, edit) {
   }
   function action(a) {
     let [k, i] = a.split(':')
+    if (k === 'measure') {
+      measuring = !measuring
+      tape.clear()
+      stopInput()
+      clearHover()
+      menu()
+      focusCanvas()
+      return
+    }
+    if (
+      measuring &&
+      !['in', 'out', 'fit', 'snap', 'inspect', 'grid'].includes(k)
+    ) {
+      measuring = false
+      tape.clear()
+      menu()
+    }
     switch (k) {
       case 'in':
       case 'out':
@@ -1514,6 +1556,7 @@ export function studio(app, edit) {
     },
     key(e) {
       if (flight) return flight.down(e)
+      if (measuring && e.key === 'Escape') return action('measure')
       if (e.key === 'Alt' && pointer) hover(pointer, true)
       if (
         e.key === 'Tab' &&
@@ -1524,6 +1567,7 @@ export function studio(app, edit) {
         gesture.cancel()
         index = (index + (e.shiftKey ? -1 : 1) + hits.length) % hits.length
         showHit()
+        if (measuring) tape.move(hits[index].position.toArray())
         return
       }
       if (
@@ -1535,6 +1579,7 @@ export function studio(app, edit) {
         )
       )
         return
+      if (measuring) return
       if (isRewind(e) && stroke.active) {
         e.preventDefault()
         if (!e.repeat) {

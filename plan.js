@@ -1,3 +1,4 @@
+import { ruler } from './ruler.js'
 import { wallLimit } from './project.js'
 import {
   uid,
@@ -73,6 +74,7 @@ export function plan(app) {
       Math.max(...points.map((p) => p[i])),
     ])
   }
+  const tape = ruler(stage, pt)
   function fit() {
     W = stage.clientWidth
     H = stage.clientHeight
@@ -106,11 +108,11 @@ export function plan(app) {
   function bars() {
     $('#tools').innerHTML = rail(tools, mode)
     $('#top').innerHTML =
-      `<div class="float">${B('new', 'FilePlus2', '新建')}</div>${controls()}<div class="float end">${B('grid', 'Grid3x3', '', grid ? 'on' : '', '显示网格')}${B('snap', 'Magnet', '', snap ? 'on' : '', '自动吸附')}${B('dims', 'Ruler', '', dims ? 'on' : '', '尺寸标注')}</div>`
+      `<div class="float">${B('new', 'FilePlus2', '新建')}</div>${controls()}<div class="float end">${B('grid', 'Grid3x3', '', grid ? 'on' : '', '显示网格')}${B('snap', 'Magnet', '', snap ? 'on' : '', '自动吸附')}${B('measure', 'Ruler', '量距', mode === 'measure' ? 'on' : '', '两点量距')}${B('dims', 'MoveHorizontal', '', dims ? 'on' : '', '尺寸标注')}</div>`
     $('#hint').innerHTML =
       mode === 'select'
         ? ''
-        : `<div class="float">${{ box: '按住左键拖出矩形房间', wall: '依次点击连接墙体 · Esc 结束', door: '在墙上点击放置门洞', window: '在墙上点击放置窗洞', hand: '拖动平移画布', erase: '点击墙体或门窗以移除' }[mode]}</div>`
+        : `<div class="float">${{ measure: '点两处量距 · Esc 退出', box: '按住左键拖出矩形房间', wall: '依次点击连接墙体 · Esc 结束', door: '在墙上点击放置门洞', window: '在墙上点击放置窗洞', hand: '拖动平移画布', erase: '点击墙体或门窗以移除' }[mode]}</div>`
     stage.style.cursor =
       mode === 'select' ? 'default' : mode === 'hand' ? 'grab' : 'crosshair'
     app.history()
@@ -344,6 +346,7 @@ export function plan(app) {
     stage.innerHTML =
       svg +
       `</svg><div class="north">N<svg width="21" height="26" viewBox="0 0 22 28"><path d="M11 1 2 26 11 21 20 26Z" fill="#41555c"/><path d="M11 6V20L18 24Z" fill="white"/></svg></div>`
+    tape.draw()
   }
 
   const local = (e) => {
@@ -389,6 +392,7 @@ export function plan(app) {
     paint()
   }
   function reset() {
+    tape.clear()
     sel = {}
     start = drag = cursor = null
     mode = 'select'
@@ -443,6 +447,10 @@ export function plan(app) {
       q = snapped(e)
     if (mode === 'hand' || e.button === 1 || e.button === 2) {
       drag = { pan: true, xy, ox, oy }
+      return
+    }
+    if (mode === 'measure') {
+      tape.pick(q)
       return
     }
     if (mode === 'box') {
@@ -515,6 +523,7 @@ export function plan(app) {
       paint()
       return
     }
+    if (mode === 'measure') return tape.move(snapped(e))
     if (drag?.w) {
       if (dist(drag.xy, xy) < 3) return
       let { w, h, p, end } = drag,
@@ -570,6 +579,13 @@ export function plan(app) {
   }
   function action(a) {
     const [k, i] = a.split(':')
+    if (
+      mode === 'measure' &&
+      !['grid', 'dims', 'snap', 'fit', 'in', 'out'].includes(k)
+    ) {
+      tape.clear()
+      if (k === 'measure') return action('back')
+    }
     if (k === 'delete') return del()
     if (k === 'room') {
       sel = { room: +i }

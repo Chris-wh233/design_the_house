@@ -56,6 +56,36 @@ function material(tile) {
     side: T.DoubleSide,
   })
 }
+// Each solid wall piece uses its real elevation, including lintels and sills.
+export function placementWarning(
+  [x, y, z],
+  radians,
+  [width, height, depth],
+  ceiling,
+  pieces,
+) {
+  const ux = Math.cos(radians),
+    uz = -Math.sin(radians)
+  const wall = pieces.some(({ cx, cz, low, high, c, s, w, d }) => {
+    if (y >= high || y + height <= low) return false
+    const dx = x - cx,
+      dz = z - cz
+    const along = Math.abs(c * ux + s * uz),
+      across = Math.abs(c * uz - s * ux)
+    // Separating axes of the two oriented footprints. Contact is allowed.
+    return (
+      Math.abs(dx * c + dz * s) * 2 <
+        w + width * along + depth * across - 1e-6 &&
+      Math.abs(dz * c - dx * s) * 2 <
+        d + width * across + depth * along - 1e-6 &&
+      Math.abs(dx * ux + dz * uz) * 2 < width + w * along + d * across - 1e-6 &&
+      Math.abs(dz * ux - dx * uz) * 2 < depth + w * across + d * along - 1e-6
+    )
+  })
+  return [wall && '可能碰墙', y + height > ceiling + 1e-6 && '超出层高']
+    .filter(Boolean)
+    .join(' · ')
+}
 export function house(d, rs) {
   let root = new T.Group(),
     floor = [],
@@ -82,6 +112,7 @@ export function house(d, rs) {
       roughness: 0.95,
     }),
     capMat = new T.MeshStandardMaterial({ color: 0x66747a })
+  const pieces = []
   for (let w of d.walls) {
     let L = length(w),
       obj = new T.Group(),
@@ -101,6 +132,18 @@ export function house(d, rs) {
       ])
       o.position.set((a + b) / 2, (low + high) / 2, 0)
       obj.add(o)
+      const c = Math.cos(obj.rotation.y),
+        s = -Math.sin(obj.rotation.y)
+      pieces.push({
+        cx: x + c * o.position.x,
+        cz: y + s * o.position.x,
+        c,
+        s,
+        w: b - a,
+        d: d.thick,
+        low,
+        high,
+      })
     }
     let l = -d.thick / 2
     for (let h of [...w.holes].sort((a, b) => a.x - b.x)) {
@@ -120,7 +163,7 @@ export function house(d, rs) {
     walls.push(obj)
     root.add(obj)
   }
-  return { root, floor, ceil, walls }
+  return { root, floor, ceil, walls, pieces }
 }
 export function canWalk(d, rs, x, z, boxes) {
   if (!rs.some((r) => inRoom(r, [x, z]))) return false
@@ -185,6 +228,8 @@ export function space(app, arg) {
     objs = [],
     boxes = [],
     preview,
+    outline,
+    elevation = 0,
     held,
     sel,
     walk = false,
@@ -203,6 +248,41 @@ export function space(app, arg) {
   let backdrop = new T.GridHelper(120000, 120, 0xced8da, 0xd1dbdc)
   backdrop.position.y = -25
   world.add(backdrop)
+  const badge = document.createElement('div')
+  badge.className = 'placement-info'
+  canvas.parentElement.append(badge)
+  function describe(g) {
+    badge.hidden = !g
+    if (!g) return
+    const size = g.userData.size.clone().multiplyScalar(g.scale.x)
+    const warning = g.visible
+      ? placementWarning(
+          g.position.toArray(),
+          g.rotation.y,
+          size.toArray(),
+          d().height,
+          structure.pieces,
+        )
+      : ''
+    const label =
+      '宽 ' +
+      Number(size.x.toFixed(2)) +
+      ' · 深 ' +
+      Number(size.z.toFixed(2)) +
+      ' · 高 ' +
+      Number(size.y.toFixed(2)) +
+      ' mm' +
+      (warning ? ' ｜ ' + warning : '')
+    if (badge.textContent !== label) badge.textContent = label
+    badge.classList.toggle('warn', !!warning)
+    if (g === preview) outline.visible = !!warning
+    else guide.material.color.setHex(warning ? 0xe76c16 : 0x008069)
+  }
+  function dimensions(group) {
+    const box = new T.Box3().setFromObject(group)
+    group.userData.size = box.getSize(new T.Vector3())
+    return box
+  }
   function refresh() {
     if (structure) dispose(structure.root)
     structure = house(d(), app.rs)
@@ -210,6 +290,7 @@ export function space(app, arg) {
     for (let g of objs) dispose(g)
     objs = d().items.map((i) => {
       const g = centred(asset(i.asset))
+      dimensions(g)
       g.scale.setScalar(i.scale ?? 1)
       g.position.set(...i.pos)
       g.rotation.y = (i.angle * Math.PI) / 180
@@ -229,6 +310,7 @@ export function space(app, arg) {
       guide = new T.BoxHelper(objs[i], 0x008069)
       world.add(guide)
     }
+    describe(preview || objs[i])
   }
   function visibility() {
     structure.ceil.forEach((c) => (c.visible = walk))
@@ -315,25 +397,27 @@ export function space(app, arg) {
     $('#hint').innerHTML =
       `<div class="float">${held ? '移动预览 · 单击摆放 · R 旋转 · Esc 退出' : walk ? 'W A S D 行走 · 拖动观察 · Esc 退出' : '拖动旋转 · 右键平移 · 滚轮缩放'}</div>`
     let html = `<h2>${walk ? '室内漫游' : '三维空间'}<small>${app.rs.length} 个空间</small></h2><p>${walk ? '拖动鼠标环顾，使用 W A S D 行走。点击房间名快速到达。' : '已按户型生成空房。进入漫游查看天花板，也可打开仓库摆放自制家具。'}</p>${B(walk ? 'overview' : 'walk', walk ? 'Box' : 'Footprints', walk ? '返回总览' : '进入漫游', 'line wide')}${section('进入房间')}${rows(app.rs, 'visit')}<hr>${B('library', 'Warehouse', `我的仓库 · ${list.length} 件`, 'line wide')}`
-    if (showStore)
+    if (showStore || held)
       html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>家具仓库<small>${list.length} 件</small></h2>${held ? `<div class="tip">正在摆放 ${esc(held.name)}${scaleField(scale)}${pair(B('turn', 'RotateCw', '旋转', 'line'), B('cancel', 'X', '取消', 'line'))}</div>` : ''}${list.map((a) => `<div class="row"><b style="background:${a.faces[0]?.color || '#ccc'}">${icon('Box')}</b><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '', '', '编辑副本')}${B('place:' + a.id, null, '摆放', 'line')}</small></div>`).join('') || '<p>这里会收纳你亲手制作的家具。前往工坊绘制线框，或先试试可编辑边桌。</p>'}`
-    if (v)
-      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${scaleField(held ? scale : v.scale)}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
+    if (v && !held)
+      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${scaleField(held ? scale : v.scale)}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('duplicate', 'Copy', '再放一个', 'line wide')}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
     panel(html, B('studio', 'PencilRuler', '制作家具', 'primary wide'))
     app.history()
   }
   function cancel() {
     if (preview) dispose(preview)
-    held = preview = null
+    held = preview = outline = null
     sel = null
     highlight()
   }
-  function place(a, moving = false) {
+  function place(a, source = null) {
     if (preview) dispose(preview)
     held = a
-    angle = moving ? item().angle : 0
-    scale = moving ? (item().scale ?? 1) : 1
+    elevation = source?.pos[1] ?? 0
+    angle = source?.angle ?? 0
+    scale = source?.scale ?? 1
     preview = centred(a)
+    const bounds = dimensions(preview)
     preview.scale.setScalar(scale)
     preview.traverse((o) => {
       if (o.material) {
@@ -343,7 +427,12 @@ export function space(app, arg) {
     })
     preview.rotation.y = (angle * Math.PI) / 180
     preview.visible = false
+    outline = new T.Box3Helper(bounds, 0xe76c16)
+    outline.material.depthTest = false
+    outline.renderOrder = 10
+    preview.add(outline)
     world.add(preview)
+    describe(preview)
     document.body.classList.remove('open')
   }
   function update(fn) {
@@ -357,6 +446,7 @@ export function space(app, arg) {
     if (k === 'turn' && held) {
       angle = (angle + 45) % 360
       preview.rotation.y = (angle * Math.PI) / 180
+      describe(preview)
       return
     }
     if (k === 'turn' && v) return update(() => (v.angle = (v.angle + 45) % 360))
@@ -364,8 +454,9 @@ export function space(app, arg) {
       cancel()
       return update(() => (d().items = d().items.filter((q) => q !== v)))
     }
-    if (k === 'relocate' && v) {
-      place(asset(v.asset), true)
+    if ((k === 'relocate' || k === 'duplicate') && v) {
+      if (k === 'duplicate') cancel()
+      place(asset(v.asset), v)
       menu()
       return
     }
@@ -398,6 +489,7 @@ export function space(app, arg) {
       if (held) {
         scale = n / 100
         preview.scale.setScalar(scale)
+        describe(preview)
       } else if (v && (v.scale ?? 1) !== n / 100) {
         update(() => (v.scale = n / 100))
       }
@@ -434,7 +526,8 @@ export function space(app, arg) {
     if (held) {
       let p = target(e)
       preview.visible = !!p
-      if (p) preview.position.set(p.x, item()?.pos[1] || 0, p.z)
+      if (p) preview.position.set(Math.round(p.x), elevation, Math.round(p.z))
+      describe(preview)
     }
   }
   canvas.onpointerup = (e) => {
@@ -451,7 +544,7 @@ export function space(app, arg) {
           asset: held.id,
           scale,
           angle,
-          pos: [Math.round(p.x), item()?.pos[1] || 0, Math.round(p.z)],
+          pos: [Math.round(p.x), elevation, Math.round(p.z)],
         },
         existing = item()
       cancel()

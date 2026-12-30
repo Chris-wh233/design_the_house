@@ -1164,3 +1164,48 @@ dialog:has(.guide) { width: min(610px,94vw); }
   .fp-actions { gap:3px; }
   .fp-actions button { font-size:12px; padding:0 6px; height:28px; }
 }
+
+.ruler-line {
+  position:absolute;
+  pointer-events:none;
+  transform-origin:left center;
+  border-top:2px dashed #087968;
+  filter:drop-shadow(0 0 1px white);
+}
+.ruler-line::before,.ruler-line::after {
+  content:"";
+  position:absolute;
+  top:-6px;
+  left:-5px;
+  width:10px;
+  height:10px;
+  border:2px solid white;
+  border-radius:50%;
+  background:#087968;
+}
+.ruler-line::after { left:calc(100% - 5px); }
+.ruler-result,.placement-info {
+  position:absolute;
+  top:clamp(66px,12%,86px);
+  left:50%;
+  transform:translateX(-50%);
+  width:max-content;
+  max-width:calc(100% - 120px);
+  color:#096a5b;
+  background:#fffffff2;
+  border:1px solid #c1ded7;
+  border-radius:10px;
+  padding:7px 12px;
+  font:600 13px/1.5 system-ui;
+  font-variant-numeric:tabular-nums;
+  box-shadow:var(--shadow);
+  text-align:center;
+}
+.ruler-result summary { cursor:pointer; }
+.ruler-result div { font-weight:400; }
+.placement-info { pointer-events:none; }
+.placement-info.warn { background:#fff4e6; border-color:#ed9a54; color:#994009; }
+@media (max-width: 480px) {
+  #top [data-go="measure"] svg, #top [data-go="newDraft"] svg {display:none;}
+  #top .float button {padding-inline:4px;}
+}
