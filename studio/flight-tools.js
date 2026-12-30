@@ -130,6 +130,7 @@ function restorePreview(world, path) {
 }
 
 export function flightTools({
+  recenter,
   root,
   pilot,
   draft,
@@ -219,9 +220,13 @@ export function flightTools({
       hit = nearest && { point: nearest, label: '最近点' }
     else if (kind === 'start')
       hit = { point: vector(path.route[0].p), label: '起点' }
-    else if (kind === 'aim' && prediction) hit = prediction
+    else if (kind === 'aim')
+      hit =
+        nav.predict(cursor.position, eye.getWorldDirection(new Vector3())) ??
+        nav.aim(eye, root.clientWidth, root.clientHeight, kind)
     else hit = nav.aim(eye, root.clientWidth, root.clientHeight, kind)
-    if (!pilot.lock(hit))
+    if (pilot.lock(hit)) recenter()
+    else
       toast(
         hit
           ? '目标与锚点重合或超出绘制范围'
@@ -232,9 +237,11 @@ export function flightTools({
     pilot.clear()
     switch (cmd) {
       case 'level':
+        recenter()
         pilot.home(false)
         break
       case 'reset':
+        recenter()
         pilot.home(true)
         break
       case 'display':
@@ -263,6 +270,7 @@ export function flightTools({
         const a = coord('yaw'),
           b = coord('pitch')
         if (!a.reportValidity() || !b.reportValidity()) return
+        recenter()
         pilot.setAngles(a.valueAsNumber, b.valueAsNumber)
         break
       }

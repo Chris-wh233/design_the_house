@@ -588,6 +588,10 @@ with sync_playwright() as pw:
     click('freehand')
     locate(0,0)
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     fp_start=page.locator('.fp-position').inner_text()
     kb.down('Enter')
     kb.down('a')
@@ -634,6 +638,10 @@ with sync_playwright() as pw:
     locate(0,0)
     before_fp=state()
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     hud=page.locator('.fp-position')
     distance=page.locator('.fp-near strong')
     assert hud.is_visible() and distance.inner_text()=='0.00 mm',errors
@@ -679,6 +687,10 @@ with sync_playwright() as pw:
     kb.press('Escape')
     assert not hud.count() and state()==before_fp and '3 个采样点' in page.locator('[data-stroke]').inner_text()
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     kb.press('1')
     kb.down('Enter')
     page.wait_for_timeout(420)
@@ -708,6 +720,10 @@ with sync_playwright() as pw:
     kb.press('Enter')
     snap=state()
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     forecast=page.locator('.fp-predict')
     stats=page.locator('.fp-stats')
     assert '前方 表面' in forecast.inner_text(), forecast.inner_text()
@@ -788,6 +804,10 @@ with sync_playwright() as pw:
     kb.press('Enter')
     base=state()
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     page.locator('[data-tab=assist]').click()
     for attr,value in [('grid','三面'),('mirror','0'),('direction','X')]:
         page.locator('[data-'+attr+']').select_option(value)
@@ -847,6 +867,10 @@ with sync_playwright() as pw:
     kb.press('Enter')
     base=state()
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     page.locator('[data-tab=coil]').click()
     page.locator('[data-coil-axis]').select_option('Y')
     page.locator('[data-coil-add]').click()

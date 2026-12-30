@@ -175,21 +175,28 @@ export class Flight {
   }
   lock(hit) {
     if (!hit) return false
-    const delta = hit.point.clone().sub(this.cursor.position)
+    if (!this.aim(hit.point)) return false
+    this.target = { point: hit.point.clone(), label: hit.label }
+    return true
+  }
+  aim(point) {
+    const delta = point.clone().sub(this.cursor.position)
     if (
       delta.length() <= 1e-6 ||
-      hit.point
-        .toArray()
-        .some((v) => !Number.isFinite(v) || Math.abs(v) > LIMIT)
+      point.toArray().some((v) => !Number.isFinite(v) || Math.abs(v) > LIMIT)
     )
       return false
     this.constrain('')
-    this.orientation
-      .premultiply(
-        new Quaternion().setFromUnitVectors(this.forward(), delta.normalize()),
+    const to = delta.normalize()
+    // A half-turn has no unique axis. Keep local up instead of an arbitrary flip.
+    if (this.forward().dot(to) < -0.999999) {
+      this.orientation.multiply(
+        new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI),
       )
+    }
+    this.orientation
+      .premultiply(new Quaternion().setFromUnitVectors(this.forward(), to))
       .normalize()
-    this.target = { point: hit.point.clone(), label: hit.label }
     return true
   }
   jump() {

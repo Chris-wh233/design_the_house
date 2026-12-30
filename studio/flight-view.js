@@ -1,3 +1,4 @@
+import { flightLook } from './look.js'
 import { bindings, Controls, configure } from './bindings.js'
 import { helix } from './sweep.js'
 import { MAX_SAMPLES } from './brushes/freehand.js'
@@ -226,9 +227,10 @@ function miniMap(root, m, index, settings, focus, dirty) {
     const [u, v] = xy(dir.toArray()),
       angle = Math.atan2(v, u)
     const vertical = Math.hypot(u, v) < 0.001
-    if (!vertical) {
+    const [fx, fy] = xy(eye.getWorldDirection(new Vector3()).toArray())
+    if (Math.hypot(fx, fy) > 0.001) {
       ctx.save()
-      ctx.rotate(angle)
+      ctx.rotate(Math.atan2(fy, fx))
       ctx.fillStyle = '#f6922833'
       ctx.beginPath()
       ctx.moveTo(0, 0)
@@ -242,12 +244,17 @@ function miniMap(root, m, index, settings, focus, dirty) {
               .applyQuaternion(eye.quaternion)
               .toArray(),
           )
-          angles.push(Math.atan2(u * dy - v * dx, u * dx + v * dy))
+          angles.push(Math.atan2(fx * dy - fy * dx, fx * dx + fy * dy))
         }
       const lo = Math.min(...angles),
         hi = Math.max(...angles)
       if (hi - lo < Math.PI) ctx.arc(0, 0, c * 0.68, lo, hi)
       ctx.fill()
+      ctx.restore()
+    }
+    if (!vertical) {
+      ctx.save()
+      ctx.rotate(angle)
       ctx.fillStyle = '#e27514'
       ctx.beginPath()
       ctx.moveTo(18, 0)
@@ -270,7 +277,7 @@ function miniMap(root, m, index, settings, focus, dirty) {
       ctx.beginPath()
       ctx.moveTo(0, 0)
       ctx.lineTo(distance * s * Math.hypot(u, v), 0)
-      ctx.strokeStyle = '#be640b'
+      ctx.strokeStyle = '#3983bf'
       ctx.setLineDash([4, 3])
       ctx.stroke()
       ctx.setLineDash([])
@@ -376,6 +383,8 @@ export function flightView({
     </div>
     <canvas class="fp-compass fp-card" width="140" height="140" aria-label="世界方向罗盘"></canvas>
     <div class="fp-predict"></div>
+    <div class="fp-hover" hidden></div><div class="fp-selected" hidden></div>
+    <div class="fp-forward" hidden></div><div class="fp-offset" hidden></div>
     <div class="fp-aim"></div><div class="fp-marker" hidden></div>
     <section class="fp-near fp-card"><b>最近点</b><strong></strong><div></div><small></small></section>
     <div class="fp-controls fp-card">
@@ -383,7 +392,7 @@ export function flightView({
       <div class="fp-position"></div>
       <div class="fp-stats"></div>
       <div class="fp-actions">
-        <b>第一人称</b>
+        <button data-pointer title="单独轻按 Ctrl 切换鼠标锁定"></button>
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
         <button data-tab="coil">螺旋</button><button data-sweep>扫掠</button><button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
         <button data-tab="precision">精确 L</button><button data-tab="target">目标 F</button>
@@ -410,6 +419,8 @@ export function flightView({
         ${field('angle', '转向 °', 0.01, 180)}${field('rate', '转速 °/s', 0.1, 720)}${field('step', '步长 mm', 0.1, 10000)}${field('speed', '速度 mm/s', 0.1, 10000)}
         ${field('rollAngle', '滚转 °', 0.01, 180)}${field('rollRate', '滚转 °/s', 0.1, 720)}
         <button data-link-roll>跟随转向速度</button>
+        ${field('mouseSpeed', '鼠标 °/像素', 0.01, 2)}
+        <label><input type="checkbox" data-invert>反转鼠标 Y 轴</label>
         <label><input type="checkbox" data-history>计入当前原始轨迹，排除末端 20 mm</label>
       </div>
       <div class="fp-guide" data-sheet="keys" hidden>按住 R 回头　W/S 抬头与低头　A/D 左右转向　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
@@ -419,6 +430,8 @@ export function flightView({
   const el = (q) => root.querySelector(q)
   const focus = () => root.focus({ preventScroll: true })
   settings.fov ??= 75
+  settings.mouseSpeed ??= 0.16
+  el('[data-invert]').checked = !!settings.invertY
   el('[data-mirror]').value = stroke.mirror ?? ''
   el('[data-gradient]').checked = !!stroke.gradient
   const grids = ['XZ', 'XY', 'YZ'].map((plane, i) => {
@@ -446,7 +459,19 @@ export function flightView({
     nearest = null,
     history = false
   const map = miniMap(root, draft, index, settings, focus, () => (dirty = true))
+  const view = flightLook({
+    root,
+    pilot,
+    eye,
+    draft,
+    index,
+    meshes,
+    focus,
+    stop,
+    dirty: () => (dirty = true),
+  })
   const tools = flightTools({
+    recenter: view.reset,
     root,
     pilot,
     draft,
@@ -489,6 +514,7 @@ export function flightView({
         cursor.configure(k, field.valueAsNumber)
       else settings[k] = field.valueAsNumber
     }
+    if (field.matches('[data-invert]')) settings.invertY = field.checked
     if (field.matches('[data-direction]')) pilot.constrain(field.value)
     if (field.matches('[data-radius]') && field.checkValidity()) {
       pilot.constrain('')
@@ -605,7 +631,7 @@ export function flightView({
       k.e +
       ' 逆时针/顺时针滚转　' +
       k.level +
-      ' 滚转归零　R 回头　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放'
+      ' 滚转归零　Ctrl 锁定或释放鼠标　Space 回正　单击选点 · Tab 切换 · 双击瞄准 · F 锁定　R 回头　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放'
   }
   hints()
   const key = (e) =>
@@ -613,6 +639,11 @@ export function flightView({
       ? e.code.slice(3).toLowerCase()
       : e.key.toLowerCase()
   function down(e) {
+    if (view.down(e)) {
+      e.preventDefault()
+      frame()
+      return
+    }
     if (pilot.rear && e.key !== 'Escape') {
       e.preventDefault()
       return
@@ -686,6 +717,7 @@ export function flightView({
     frame()
   }
   function up(e) {
+    view.up(e)
     if (key(e) === 'r') {
       pilot.rear = false
       frame()
@@ -747,8 +779,7 @@ export function flightView({
     el('[data-direction]').value = pilot.constraint
     eye.aspect = aspect
     eye.position.copy(p)
-    eye.quaternion.copy(pilot.orientation)
-    if (rear) eye.rotateY(Math.PI)
+    view.look.apply(eye, pilot.orientation, rear)
     orientation.copy(pilot.orientation)
     eye.updateProjectionMatrix()
     eye.updateMatrixWorld()
@@ -768,7 +799,8 @@ export function flightView({
       }
       info.querySelector('small').textContent = state
     } else info.querySelector('small').textContent = ''
-    const dir = eye.getWorldDirection(new Vector3())
+    const dir = pilot.forward()
+    view.render(dir)
     const predicted = tools.update(dir, nearest)
     map.draw(p, dir, stroke, nearest, pilot.path, predicted, eye)
     el('.fp-position').textContent =
@@ -793,12 +825,14 @@ export function flightView({
   fields()
   focus()
   frame()
+  view.toggle()
   return {
     frame,
     down,
     up,
     stop,
     dispose() {
+      view.dispose()
       pilot.clear()
       for (const { grid } of grids) {
         grid.removeFromParent()

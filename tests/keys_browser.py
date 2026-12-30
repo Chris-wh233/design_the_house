@@ -104,6 +104,10 @@ with sync_playwright() as pw:
     kb.press('j')
     assert '2 个采样点' in page.locator('[data-stroke]').inner_text()
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     hud=page.locator('.fp-position')
     def roll():
         return float(hud.inner_text().split('滚转 ')[1].split('°')[0])

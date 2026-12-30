@@ -104,6 +104,10 @@ with sync_playwright() as pw:
     page.keyboard.press('Enter')
     before=state()
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     page.locator('[data-tab=coil]').click()
     page.locator('[data-coil-add]').click()
     page.keyboard.press('Escape')

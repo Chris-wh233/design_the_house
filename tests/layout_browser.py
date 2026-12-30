@@ -70,6 +70,10 @@ with sync_playwright() as pw:
     assert all(k in page.locator('.xyz').inner_text() for k in 'XYZ')
     page.keyboard.press('Enter')
     click('flight')
+    page.wait_for_function("()=>document.querySelector('[data-pointer]').getAttribute('aria-pressed')==='true'||document.querySelector('#toast').textContent.includes('无法锁定')")
+    if page.evaluate('!!document.pointerLockElement'):
+        page.keyboard.press('Control')
+        page.wait_for_function('()=>!document.pointerLockElement')
     page.locator('[data-tab=assist]').click()
     for w,h in sizes:
         resize(w,h)
