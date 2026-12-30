@@ -210,19 +210,40 @@ export function plan(app) {
         sz = clamp(S * 235, 12, 18),
         short = r.area < 11 || S < 0.051
       if (S * Math.sqrt(r.area) * 1000 < 56) return
+      const fitsLabel = (width, top, bottom) => {
+        const gap = d.thick / 2 + 2 / S
+        for (const dx of [-1, 0, 1])
+          for (const dy of [top / S - gap, bottom / S + gap])
+            if (
+              !inRoom(r, [
+                r.center[0] + dx * (width / 2 / S + gap),
+                r.center[1] + dy,
+              ])
+            )
+              return false
+        return true
+      }
+      let label = name.length > 10 ? name.slice(0, 9) + '…' : name
+      while (label.length > 2 && !fitsLabel(label.length * sz, -sz / 2, sz / 2))
+        label = label.slice(0, -2) + '…'
+      if (!fitsLabel(label.length * sz, -sz / 2, sz / 2)) return
+      const area = r.area.toFixed(2) + ' m²'
+      const width = Math.max(label.length * sz, area.length * 9)
+      if (!short && !fitsLabel(width, -40, 31)) short = true
+      const detail = !short || fitsLabel(width, -20, 19)
       if (!short)
         svg += `<g transform="translate(${x - 12} ${y - 39})" style="color:#4a5b5b">${icon(kind(name), 24)}</g>`
-      svg +=
-        T(
-          [x, y + (short ? -10 : 0)],
-          name.length > 10 ? name.slice(0, 9) + '…' : name,
-          sz,
-          '#2a3c40',
-          'font-weight="600"',
-        ) +
-        T(
+      svg += T(
+        [x, y + (short && detail ? -10 : 0)],
+        label,
+        sz,
+        '#2a3c40',
+        'font-weight="600"',
+      )
+      if (detail)
+        svg += T(
           [x, y + (short ? 10 : 22)],
-          r.area.toFixed(2) + ' m²',
+          area,
           clamp(sz - 2, 12, 14),
           '#526065',
         )

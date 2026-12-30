@@ -195,6 +195,8 @@ export function flightTools({
       node.hidden = node !== target || !open
     for (const btn of root.querySelectorAll('[data-tab]'))
       btn.classList.toggle('on', btn.dataset.tab === name && open)
+    const controls = el('.fp-controls')
+    controls.scrollTop = open ? controls.scrollHeight : 0
     if (name === 'precision' && open) {
       const [yaw, pitch] = pilot.angles()
       coord('yaw').value = fmt(yaw)

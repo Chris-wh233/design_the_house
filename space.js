@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { scene, dispose, unavailable } from './scene.js'
+import { frameBox, scene, dispose, unavailable } from './scene.js'
 import { V, centred } from './model.js'
 import { uid, dist, length, nearest, inRoom, clamp } from './geometry.js'
 import {
@@ -241,25 +241,38 @@ export function space(app, arg) {
     if (walk)
       $('#stage').insertAdjacentHTML('beforeend', '<div class="cross"></div>')
   }
+  let autoFrame = false
+  ctrl.addEventListener('start', () => {
+    autoFrame = false
+  })
+  function frameOverview() {
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight
+    cam.up.set(0, 1, 0)
+    frameBox(
+      cam,
+      ctrl,
+      new T.Box3().setFromObject(structure.root),
+      new T.Vector3(0.3, 1.47, 1.07),
+      w,
+      h,
+      [
+        Math.min(w * 0.22, 108),
+        24,
+        Math.min(h * 0.2, 88),
+        Math.min(h * 0.2, 88),
+      ],
+    )
+  }
+  const viewport = new ResizeObserver(() => {
+    if (autoFrame && !walk) frameOverview()
+  })
+  viewport.observe(canvas)
   function overview() {
     walk = false
     visibility()
-    let b = new T.Box3().setFromObject(structure.root),
-      size = b.getSize(new T.Vector3()),
-      c = b.getCenter(new T.Vector3())
-    ctrl.target.copy(c)
-    let radius =
-      Math.max(
-        size.x / Math.max(0.38, cam.aspect),
-        size.z,
-        size.x * 0.77,
-        size.y * 1.9,
-      ) * 1.15
-    cam.position
-      .copy(c)
-      .add(new T.Vector3(0.3, 1.47, 1.07).multiplyScalar(radius))
-    cam.up.set(0, 1, 0)
-    ctrl.update()
+    autoFrame = true
+    frameOverview()
   }
   function enter(i = 0) {
     const r = app.rs[i] || app.rs[0]
@@ -357,6 +370,7 @@ export function space(app, arg) {
       return
     }
     if (['in', 'out'].includes(k)) {
+      autoFrame = false
       s.zoom(k === 'in' ? 0.82 : 1.22)
       return
     }
@@ -491,6 +505,7 @@ export function space(app, arg) {
     dispose() {
       window.removeEventListener('keyup', keyup)
       window.removeEventListener('blur', blur)
+      viewport.disconnect()
       s.destroy()
     },
   }

@@ -417,7 +417,7 @@ export function fitDraft(m, index) {
       ? new T.Vector3(0, 250, 0)
       : box.getCenter(new T.Vector3()),
     span = Math.max(1120, box.getSize(new T.Vector3()).length())
-  return { v, span }
+  return { v, span, box }
 }
 
 // Validate every incident subdivided face before changing shared geometry.

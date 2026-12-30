@@ -967,12 +967,14 @@ dialog:has(.guide) { width: min(610px,94vw); }
 .studio #tools {
   --row-size: 57px;
   height: calc(7 * var(--row-size) + 48px);
+  gap: 0;
+  padding-block: 5px;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-.studio #tools .tool { height: var(--row-size); }
-.studio #tools [data-go="shapes"] { height: 32px; }
+.studio #tools .tool { height:min(var(--row-size),calc((100cqh - 202px) / 7)); min-height:36px; }
+.studio #tools [data-go="shapes"] { height:32px; min-height:32px; color:var(--g); background:#edf7f4; }
 @media (max-height: 800px) {
   .studio #tools { --row-size: 51px; }
 }
@@ -1109,4 +1111,56 @@ dialog:has(.guide) { width: min(610px,94vw); }
 @media(max-width:720px){
  .fp-compass { top: 32%; width: 48px; height: 48px; left: 32px; }
  .fp-stats { font-size: 11px; }
+}
+
+/* Keep the tool rail, docked anchor and zoom controls in separate lanes. */
+.studio main { container-type:size; }
+.studio #hint { left:80px; right:168px; }
+.studio .axis { position:static; white-space:nowrap; font-size:12px; }
+.studio #hint .float { display:block; min-height:0; padding:7px 10px; text-wrap:balance; }
+.anchor-panel:not([open]) { width:max-content; max-width:calc(100% - 110px); padding:7px 10px; }
+.anchor-panel .xyz { display:none; }
+.anchor-panel:not([open]):has(.xyz:not(:empty)) summary { font-size:0; }
+.anchor-panel:not([open]):has(.xyz:not(:empty)) [data-anchor-state] { display:none; }
+.anchor-panel:not([open]) .xyz:not(:empty) {
+  display:inline; float:none; font: 600 12px/1.6 system-ui; font-variant-numeric:tabular-nums;
+  white-space:pre-wrap; color:var(--g);
+}
+.anchor-panel:not([open]) .xyz:not(:empty)::before { content:'▸  '; }
+@container (width < 950px) {
+  .rotate-tip { display:none; }
+  .studio #hint { left:68px;right:152px;gap:6px; }
+  .studio #hint .float { font-size:12px;line-height:1.35; }
+}
+@container (width < 670px) {
+  .studio #hint { flex-direction:column;bottom:7px;gap:2px;right:132px; }
+  .studio #hint .float { padding:3px 6px; }
+  .studio .axis { line-height:15px; }
+  .anchor-panel { bottom:74px; }
+}
+@container (width < 440px) {
+  .studio .axis { display:none; }
+  .studio #hint { bottom:14px; }
+  .studio #foot .float button { padding-inline:5px; }
+}
+.fp-controls {
+  max-height:calc(50% - 38px);
+  padding:0 10px 6px;
+  scrollbar-width:thin;
+  scroll-padding-top:48px;
+  overscroll-behavior:contain;
+}
+.fp-primary {
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  position:sticky; top:0; z-index:1; padding:5px;
+  background:white; border-bottom:1px solid #e2ecea;
+}
+.fp-primary strong { color:var(--g); font-size:12px; }
+.fp-primary button { flex:none; }
+.fp-position { margin-top:4px; }
+.fp-guide { padding:7px; border-top:1px solid #dae9e5; }
+@media(max-width:860px), (max-height:670px) {
+  .fp-controls { bottom:6px; max-height:calc(50% - 28px); }
+  .fp-actions { gap:3px; }
+  .fp-actions button { font-size:12px; padding:0 6px; height:28px; }
 }

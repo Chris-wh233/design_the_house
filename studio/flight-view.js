@@ -378,6 +378,7 @@ export function flightView({
     <div class="fp-aim"></div><div class="fp-marker" hidden></div>
     <section class="fp-near fp-card"><b>最近点</b><strong></strong><div></div><small></small></section>
     <div class="fp-controls fp-card">
+      <div class="fp-primary"><strong>Enter 前进　U 回撤　I 恢复</strong><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button></div>
       <div class="fp-position"></div>
       <div class="fp-stats"></div>
       <div class="fp-actions">
@@ -385,7 +386,7 @@ export function flightView({
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
         <button data-tab="coil">螺旋</button><button data-sweep>扫掠</button><button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
         <button data-tab="precision">精确 L</button><button data-tab="target">目标 F</button>
-        <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button>
+        <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-tab="keys">按键帮助</button>
       </div>
       ${flightPanels}
       <div class="fp-row" data-sheet="coil" hidden>
@@ -408,7 +409,7 @@ export function flightView({
         ${field('angle', '转向 °', 0.01, 180)}${field('rate', '转速 °/s', 0.1, 720)}${field('step', '步长 mm', 0.1, 10000)}${field('speed', '速度 mm/s', 0.1, 10000)}
         <label><input type="checkbox" data-history>计入当前原始轨迹，排除末端 20 mm</label>
       </div>
-      <div class="fp-guide">按住 R 回头　W/S 抬头与低头　A/D 左右转向　Enter 前进　U 回撤　I 恢复　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
+      <div class="fp-guide" data-sheet="keys" hidden>按住 R 回头　W/S 抬头与低头　A/D 左右转向　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
     </div>`
   canvas.parentElement.append(root)
   document.body.classList.add('flying')

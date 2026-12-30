@@ -20,7 +20,7 @@ import {
 import { candidatesAt, curveIndex } from './studio/snap.js'
 import { confirmVertex } from './studio/topology.js'
 import * as T from 'three'
-import { scene, unavailable, dispose } from './scene'
+import { frameBox, scene, unavailable, dispose } from './scene'
 import { SpatialAnchor, cameraDirection, planePoint } from './studio/anchor.js'
 import { AnchorMotion, ConfirmGesture, movementKey } from './studio/input.js'
 import { anchorOverlay } from './studio/overlay.js'
@@ -99,10 +99,6 @@ export function studio(app, edit) {
   world.add(grid)
   const axes = new T.AxesHelper(670)
   world.add(axes)
-  $('#stage').insertAdjacentHTML(
-    'beforeend',
-    '<div class="axis"><b style="color:#b05632">X</b>　<b style="color:#517936">Y 高度</b>　<b style="color:#3969ae">Z</b>　·　mm</div>',
-  )
   const ring = document.createElement('span')
   ring.className = 'snap-ring'
   ring.hidden = true
@@ -501,9 +497,28 @@ export function studio(app, edit) {
     overlay.render(motion.active || rewind.active, model)
   }
   function fit() {
-    let { v, span } = fitDraft(m(), geometryIndex)
-    ctrl.target.copy(v)
+    let { v, span, box } = fitDraft(m(), geometryIndex)
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight
+    const panel = $('.anchor-panel')
     cam.up.set(0, 1, 0)
+    if (!box.isEmpty())
+      return frameBox(
+        cam,
+        ctrl,
+        box,
+        new T.Vector3(0.72, 0.59, 1.28),
+        w,
+        h,
+        [
+          Math.min(w * 0.24, 110),
+          panel.open && w >= 740 ? 256 : 22,
+          Math.min(86, h * 0.2),
+          Math.min(panel.open && w >= 740 ? 88 : 142, h * 0.32),
+        ],
+        span * 1.55,
+      )
+    ctrl.target.copy(v)
     cam.position
       .copy(v)
       .add(new T.Vector3(0.72, 0.59, 1.28).multiplyScalar(span))
@@ -595,8 +610,8 @@ export function studio(app, edit) {
         ['pick', 'MousePointer2', '选择'],
         ['endpoint', 'PlusCircle', '端点'],
         ['line3', 'PenLine', '直线'],
-        ['arc', 'Spline', '圆弧'],
-        ['curve', 'Spline', '贝塞尔'],
+        ['arc', 'ThreePointArc', '圆弧'],
+        ['curve', 'BezierHandles', '贝塞尔'],
         ['freehand', 'SquarePen', '自由'],
         ['paint', 'PaintBucket', '上色'],
         [
@@ -655,7 +670,7 @@ export function studio(app, edit) {
         ? '拖动或按键续画 · U 回撤 · Enter / 双击完成'
         : 'Enter / 双击确认自由曲线起点'
     $('#hint').innerHTML =
-      `<div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''} · Shift+左拖或右拖旋转</div>`
+      `<div class="axis"><b style="color:#b05632">X</b>　<b style="color:#517936">Y 高度</b>　<b style="color:#3969ae">Z</b>　·　mm</div><div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''}<span class="rotate-tip"> · Shift+左拖或右拖旋转</span></div>`
     let draft = m(),
       n = options[choice]?.ids.length,
       f = draft.faces[selected]
@@ -1574,6 +1589,7 @@ export function studio(app, edit) {
       if (e.key === 'Delete') remove()
     },
     dispose() {
+      overlay.dispose()
       flight?.dispose()
       flight = null
       stopInput()

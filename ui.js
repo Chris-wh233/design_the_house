@@ -50,7 +50,6 @@ import {
   Move3d,
   Cable,
   Pentagon,
-  Spline,
   Cylinder,
   PersonStanding,
   Footprints,
@@ -137,7 +136,6 @@ const set = {
   Move3d,
   Cable,
   Pentagon,
-  Spline,
   Cylinder,
   PersonStanding,
   Footprints,
@@ -182,6 +180,10 @@ export const esc = (v) =>
       ],
   )
 export function icon(n, size = 18) {
+  if (n === 'ThreePointArc')
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 18Q3 6 12 6T21 18"/><g fill="white"><circle cx="3" cy="18" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="21" cy="18" r="2"/></g></svg>`
+  if (n === 'BezierHandles')
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 20Q2 5 20 5"/><path d="M2 20V5H20" stroke-dasharray="2 2"/><rect x="1" y="3" width="4" height="4" fill="white"/><circle cx="20" cy="5" r="2"/></svg>`
   return !n
     ? ''
     : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${(set[

@@ -103,3 +103,50 @@ export const unavailable = (app) => {
   setTimeout(() => app.go('plan'), 0)
   return { dispose() {}, action() {}, reset() {}, input() {} }
 }
+
+// Fit the eight projected corners inside the usable canvas, including asymmetric rails.
+export function frameBox(
+  cam,
+  ctrl,
+  box,
+  direction,
+  width,
+  height,
+  margins,
+  minimum = 0,
+) {
+  if (box.isEmpty() || width <= 0 || height <= 0) return
+  const center = box.getCenter(new T.Vector3())
+  const back = direction.clone().normalize()
+  const right = new T.Vector3().crossVectors(cam.up, back).normalize()
+  const up = new T.Vector3().crossVectors(back, right)
+  const focal = height / (2 * Math.tan(T.MathUtils.degToRad(cam.fov / 2)))
+  const [left, rightGap, top, bottom] = margins
+  const dx = (left - rightGap) / 2,
+    dy = (bottom - top) / 2
+  const halfW = Math.max(1, (width - left - rightGap) / 2)
+  const halfH = Math.max(1, (height - top - bottom) / 2)
+  let distance = Math.max(minimum, ctrl.minDistance)
+  for (const x of [box.min.x, box.max.x])
+    for (const y of [box.min.y, box.max.y])
+      for (const z of [box.min.z, box.max.z]) {
+        const p = new T.Vector3(x, y, z).sub(center)
+        const depth = p.dot(back)
+        distance = Math.max(
+          distance,
+          depth + cam.near,
+          depth + Math.abs(p.dot(right) * focal + dx * depth) / halfW,
+          depth + Math.abs(p.dot(up) * focal + dy * depth) / halfH,
+        )
+      }
+  ctrl.maxDistance = Math.max(ctrl.maxDistance, distance)
+  cam.far = Math.max(cam.far, distance + box.getSize(new T.Vector3()).length())
+  cam.updateProjectionMatrix()
+  ctrl.target
+    .copy(center)
+    .addScaledVector(right, (-dx * distance) / focal)
+    .addScaledVector(up, (-dy * distance) / focal)
+  cam.position.copy(ctrl.target).addScaledVector(back, distance)
+  cam.lookAt(ctrl.target)
+  ctrl.update()
+}

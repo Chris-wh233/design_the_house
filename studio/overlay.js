@@ -54,8 +54,17 @@ export function anchorOverlay({
   stage.append(dot)
   const panel = document.createElement('details')
   panel.className = 'anchor-panel'
-  panel.open = innerWidth > 760
-  panel.innerHTML = `<summary>空间锚点 <span data-anchor-state>停靠</span></summary>
+  let compact
+  function adapt() {
+    if (document.body.classList.contains('flying')) return
+    const next = stage.clientWidth < 880 || stage.clientHeight < 550
+    if (compact !== next) panel.open = !next
+    compact = next
+  }
+  adapt()
+  const observer = new ResizeObserver(adapt)
+  observer.observe(stage)
+  panel.innerHTML = `<summary>空间锚点 <span data-anchor-state>停靠</span><span class="xyz"></span></summary>
     <div class="anchor-coords">${['X', 'Y', 'Z'].map((axis, i) => `<label>${axis}<input type="number" value="" placeholder="—" min="-${LIMIT}" max="${LIMIT}" step="any" data-coordinate="${i}" aria-label="锚点 ${axis} 坐标（mm）"></label>`).join('')}</div>
     <label class="anchor-precision">精度 <select aria-label="锚点移动精度">${Object.entries(
       PRECISION,
@@ -98,7 +107,14 @@ export function anchorOverlay({
     projected = new T.Vector3()
   let previous = null,
     previousCam = null
+  const xyz = panel.querySelector('.xyz')
   const updateFields = () => {
+    xyz.textContent = anchor.position
+      ? anchor.position
+          .toArray()
+          .map((v, i) => 'XYZ'[i] + ' ' + Number(v.toFixed(2)))
+          .join('  ')
+      : ''
     coordinates.forEach((el, i) => {
       if (document.activeElement !== el)
         el.value = anchor.position
@@ -229,6 +245,7 @@ export function anchorOverlay({
         (line) => (line.visible = !anchor.docked && axes.checked),
       )
     },
+    dispose: () => observer.disconnect(),
     updateFields,
   }
 }
