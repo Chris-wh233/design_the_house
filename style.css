@@ -1351,3 +1351,13 @@ dialog.preview-form::backdrop, .view-only dialog::backdrop {background:transpare
 @container (width < 670px) {
   .studio #hint {right:164px}
 }
+
+.part-bar,.part-ops,.part-rows {display:flex;gap:5px;align-items:center}
+.part-bar {margin:12px 0 7px}
+.part-bar span,.part-rows span {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left}
+.part-bar span {font-size:13px;font-weight:600;color:var(--g)}
+.part-bar button,.part-ops button,.part-rows button {font-size:12px;padding:0 8px;height:30px}
+.part-ops {flex-wrap:wrap;margin-top:7px}
+.part-rows {flex-direction:column;max-height:138px;overflow:auto;background:#f3f7f6;padding:4px;border-radius:9px}
+.part-rows button {width:100%;flex:none}
+.part-rows [aria-pressed=true] {color:#086480;background:#d3ecf6}

@@ -1,9 +1,13 @@
 import * as T from 'three'
 import { indexErase, contained } from './erase.js'
 
-function highlight(world, units, cam, rect) {
+function highlight(world, units, cam, rect, selecting) {
   const group = new T.Group()
-  const style = { color: 0xe32232, transparent: true, depthWrite: false }
+  const style = {
+    color: selecting ? 0x008cbe : 0xe32232,
+    transparent: true,
+    depthWrite: false,
+  }
   const buffers = []
   function buffer(count) {
     const geo = new T.BufferGeometry()
@@ -133,11 +137,18 @@ function highlight(world, units, cam, rect) {
     },
   }
 }
-export function marquee(s, m, done, remove) {
+export function marquee(
+  s,
+  m,
+  done,
+  remove,
+  selecting = '',
+  filter = (_, hits) => hits,
+) {
   const { canvas, cam, world, ctrl } = s
   const rect = canvas.getBoundingClientRect()
   const units = indexErase(m, cam, rect.width, rect.height)
-  const overlay = highlight(world, units, cam, rect)
+  const overlay = highlight(world, units, cam, rect, selecting)
   const dialog = document.querySelector('dialog')
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
   dialog.classList.add('erase-layer')
@@ -145,6 +156,12 @@ export function marquee(s, m, done, remove) {
   dialog.innerHTML = `<section class="erase-bar"><strong>框选擦除</strong><output>已选 0</output><button autofocus>取消</button><button class="danger line" data-erase disabled>删除</button></section>
  <div class="erase-field"><div class="erase-box" hidden>${handles.map((h) => '<i data-grip="' + h + '"></i>').join('')}</div></div>`
   const erase = dialog.querySelector('[data-erase]')
+  if (selecting) {
+    dialog.setAttribute('aria-label', selecting)
+    dialog.querySelector('strong').textContent = selecting
+    erase.textContent = '确认选择'
+    erase.className = 'primary'
+  }
   const field = dialog.querySelector('.erase-field'),
     box = field.firstElementChild,
     output = dialog.querySelector('output')
@@ -187,7 +204,7 @@ export function marquee(s, m, done, remove) {
       width: right - left + 'px',
       height: bottom - top + 'px',
     })
-    const hits = contained(units, area)
+    const hits = filter(units, contained(units, area))
     if (
       hits.length === selected.length &&
       hits.every((u, i) => u === selected[i])
@@ -299,7 +316,7 @@ export function marquee(s, m, done, remove) {
   on(erase, 'click', confirm)
   on(dialog, 'keydown', (e) => {
     if (
-      e.key === 'Delete' &&
+      e.key === (selecting ? 'Enter' : 'Delete') &&
       !e.repeat &&
       !e.ctrlKey &&
       !e.altKey &&

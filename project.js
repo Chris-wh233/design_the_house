@@ -1,4 +1,5 @@
 import { base, fits, length, roomsFor, sample } from './geometry.js'
+import { validParts } from './studio/parts.js'
 import { validCurves } from './studio/curves.js'
 
 export const key = 'roomdraft.v1'
@@ -96,7 +97,11 @@ export function read(v) {
     a.points.forEach((p) => ensure(coords(p, 3)))
     const valid = (k) => Number.isInteger(k) && a.points[k]
     a.edges.forEach((e) => ensure(e.length === 2 && e.every(valid)))
-    ensure([undefined, 1, 2].includes(a.version) && validCurves(a))
+    ensure(
+      [undefined, 1, 2, 3].includes(a.version) &&
+        validCurves(a) &&
+        validParts(a),
+    )
     a.faces.forEach((f) =>
       ensure(
         (f.sweep ? f.ids.length === 0 : f.ids.length >= (f.sides ? 1 : 3)) &&

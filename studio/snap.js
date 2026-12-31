@@ -67,7 +67,8 @@ function projectBlocks(index, cam, w, h, project) {
     }
   index.pose = pose
 }
-export function candidatesAt(m, cam, w, h, x, y, index) {
+export function candidatesAt(m, cam, w, h, x, y, index, scope = null) {
+  const inside = (i) => !scope || !m.owners || m.owners[i] === scope
   cam.updateMatrixWorld()
   const mouse = new Vector2(x, y),
     hits = [],
@@ -93,8 +94,11 @@ export function candidatesAt(m, cam, w, h, x, y, index) {
       hits.push({ rank, position, id, edges, distance, depth, curve, t })
   }
   const points = m.points.map((p) => new Vector3(...p))
-  points.forEach((p, i) => add(0, p, i))
+  points.forEach((p, i) => {
+    if (inside(i)) add(0, p, i)
+  })
   m.edges.forEach(([i, j], id) => {
+    if (!inside(i)) return
     let a = points[i],
       b = points[j]
     let u = project(a),
@@ -139,6 +143,7 @@ export function candidatesAt(m, cam, w, h, x, y, index) {
   })
   if (index) projectBlocks(index, cam, w, h, project)
   for (const c of m.curves ?? []) {
+    if (!inside(c.start)) continue
     const entry = index?.entries.get(c)
     const blocks = entry?.blocks.filter(
       (b) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom,

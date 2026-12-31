@@ -73,7 +73,7 @@ export function samples(fn) {
 export function addCurve(m, type, start, end, control) {
   const curve = { id: uid(), type, start, end, control: control.toArray() }
   if (!evaluate(m, curve)) throw Error('invalid curve')
-  m.version = 2
+  if (m.version !== 3) m.version = 2
   m.curves ??= []
   m.curves.push(curve)
   return curve
@@ -139,8 +139,14 @@ export function validCurves(m) {
       if (budget < 0) return false
     }
   if (m.curves === undefined)
-    return m.version !== 2 && !m.faces.some((f) => f.sides !== undefined)
-  if (m.version !== 2 || !Array.isArray(m.curves) || m.curves.length > 20000)
+    return (
+      ![2, 3].includes(m.version) && !m.faces.some((f) => f.sides !== undefined)
+    )
+  if (
+    ![2, 3].includes(m.version) ||
+    !Array.isArray(m.curves) ||
+    m.curves.length > 20000
+  )
     return false
   const map = new Map()
   for (const c of m.curves) {

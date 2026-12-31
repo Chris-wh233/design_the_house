@@ -19,12 +19,18 @@ export function intersection(a, b, c, d) {
   return p.distanceTo(c.clone().lerp(d, s)) <= EPS ? p : null
 }
 const pair = (a, b) => (a < b ? a + ':' + b : b + ':' + a)
-export function confirmVertex(m, p, splitOnly = false) {
-  let id = m.points.findIndex((q) => p.distanceToSquared(vec(q)) <= EPS * EPS)
+export function confirmVertex(m, p, splitOnly = false, scope = null) {
+  if (scope === null && m.parts?.length === 1) scope = m.parts[0].id
+  if (m.owners && !m.parts.some((p) => p.id === scope))
+    throw Error('Missing editing scope')
+  const inside = (i) => !m.owners || m.owners[i] === scope
+  let id = m.points.findIndex(
+    (q, i) => inside(i) && p.distanceToSquared(vec(q)) <= EPS * EPS,
+  )
   const position = id < 0 ? p : vec(m.points[id]),
     splits = new Set()
   for (const [a, b] of m.edges) {
-    if (a === id || b === id) continue
+    if (!inside(a) || a === id || b === id) continue
     const from = vec(m.points[a]),
       to = vec(m.points[b]),
       dir = to.clone().sub(from)
@@ -34,7 +40,7 @@ export function confirmVertex(m, p, splitOnly = false) {
   }
   const cuts = []
   for (const c of m.curves ?? []) {
-    if (c.start === id || c.end === id) continue
+    if (!inside(c.start) || c.start === id || c.end === id) continue
     const fn = evaluate(m, c)
     const t = fn.path
       ? nearestPath(fn.path, position)
@@ -44,6 +50,7 @@ export function confirmVertex(m, p, splitOnly = false) {
   if (!cuts.length && !splits.size && splitOnly) return id
   if (id < 0) {
     if (m.points.length >= 20000) throw Error('vertex limit')
+    m.owners?.push(scope)
     id = m.points.push(p.toArray()) - 1
   }
   for (const [c, t] of cuts) splitCurve(m, c, id, t)

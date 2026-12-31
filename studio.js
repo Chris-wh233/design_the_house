@@ -1,3 +1,5 @@
+import { partPanel } from './studio/part-panel.js'
+import { owner, faceOwner, unitFor, prune, unitOwner } from './studio/parts.js'
 import { orient, directions, changeProjection } from './studio/views.js'
 import { eraseDraft } from './studio/erase.js'
 import { marquee } from './studio/marquee.js'
@@ -41,6 +43,7 @@ import {
   centred,
   contours,
   primitive,
+  shapeGeometry,
   polygonVertices,
   table,
   triangles,
@@ -92,6 +95,57 @@ export function studio(app, edit) {
     mouse,
     validClick = false
   const m = () => app.d.draft
+  let outline = null
+  const objects = partPanel(app, showContact, () => {
+    mode = 'pick'
+    axis = editing = vertex = selected = origin = start = control = null
+    choice = method = 0
+    cursor.snapTarget = null
+    stopInput()
+    redraw()
+    focusCanvas()
+  })
+  function showContact(point) {
+    const dialog = $('dialog')
+    dialog.classList.add('preview-form')
+    const marker = new T.Points(
+      new T.BufferGeometry().setFromPoints([point]),
+      new T.PointsMaterial({
+        color: 0xff6a00,
+        depthTest: false,
+        transparent: true,
+        size: 14,
+        sizeAttenuation: false,
+      }),
+    )
+    marker.renderOrder = 12
+    world.add(marker)
+    dialog.addEventListener(
+      'close',
+      () => {
+        dispose(marker)
+        dialog.classList.remove('preview-form')
+      },
+      { once: true },
+    )
+  }
+  function confirmPoint(p, splitOnly = false) {
+    if (
+      splitOnly &&
+      m().parts &&
+      !m().parts.some((o) => o.id === objects.scope())
+    )
+      return -1
+    return confirmVertex(m(), p, splitOnly, objects.scope(true))
+  }
+  function meshFace(mesh, id) {
+    return {
+      ids: [],
+      color: col,
+      sweep: mesh,
+      ...(m().parts ? { owner: id } : {}),
+    }
+  }
   if (edit) {
     let copy = structuredClone(app.d.assets.find((a) => a.id === edit))
     if (copy) {
@@ -239,6 +293,7 @@ export function studio(app, edit) {
             e.clientX - b.left,
             e.clientY - b.top,
             geometryIndex,
+            mode === 'pick' ? objects.inside : null,
           )
         : []
     if (hits.length > 1) {
@@ -341,14 +396,14 @@ export function studio(app, edit) {
       if (stroke.samples.length < 2) return toast('请拖动或按键绘制轨迹')
       if (
         !app.commit(() => {
-          const a = confirmVertex(m(), V(stroke.samples[0]))
-          const b = confirmVertex(m(), stroke.tip)
-          m().version = 2
+          const a = confirmPoint(V(stroke.samples[0]))
+          const b = confirmPoint(stroke.tip)
+          if (!m().parts) m().version = 2
           m().curves ??= []
           m().curves.push(stroke.definition(a, b))
           lastStroke = m().curves.at(-1).id
           if (solid) {
-            m().faces.push({ ids: [], color: col, sweep: solid })
+            m().faces.push(meshFace(solid, objects.scope()))
           }
           const mirrored = stroke.reflected()
           if (mirrored) {
@@ -357,10 +412,10 @@ export function studio(app, edit) {
               const mesh = structuredClone(m().faces.at(-1).sweep)
               for (const p of mesh.vertices) p[stroke.mirror] *= -1
               mesh.indices.reverse()
-              m().faces.push({ ids: [], color: col, sweep: mesh })
+              m().faces.push(meshFace(mesh, objects.scope()))
             }
-            const start = confirmVertex(m(), V(samples[0]))
-            const end = confirmVertex(m(), V(samples.at(-1)))
+            const start = confirmPoint(V(samples[0]))
+            const end = confirmPoint(V(samples.at(-1)))
             m().curves.push({
               ...stroke.definition(start, end),
               samples,
@@ -754,6 +809,8 @@ export function studio(app, edit) {
     ctrl.update()
   }
   function reset() {
+    if (!objects.inside || !m().parts?.some((p) => p.id === objects.inside))
+      objects.reset()
     measuring = false
     tape.clear()
     stroke.clear()
@@ -788,10 +845,64 @@ export function studio(app, edit) {
     ps.renderOrder = 4
     model.add(ps)
     preview()
-    options = contours(m())
+    const draft = m()
+    const active = (i) => owner(draft, i) === objects.scope()
+    options = contours(
+      draft.parts
+        ? {
+            ...draft,
+            edges: draft.edges.filter(([a]) => active(a)),
+            curves: draft.curves.filter((c) => active(c.start)),
+            faces: draft.faces.filter(
+              (f) => faceOwner(draft, f) === objects.scope(),
+            ),
+          }
+        : draft,
+    )
+    showObjects()
     choice = clamp(choice, 0, Math.max(0, options.length - 1))
     candidate()
     menu()
+  }
+  function showObjects() {
+    if (outline) dispose(outline)
+    outline = null
+    if (!objects.ids.size || mode !== 'pick') return
+    const unit = unitFor(m(), objects.ids)
+    const lines = []
+    for (const i of unit.edges)
+      for (const j of m().edges[i]) lines.push(V(m().points[j]))
+    for (const i of unit.curves) {
+      const path = geometryIndex.entries.get(m().curves[i]).points
+      for (let j = 1; j < path.length; j++) lines.push(path[j - 1], path[j])
+    }
+    const color = {
+      color: 0x0099cd,
+      depthTest: false,
+      transparent: true,
+      depthWrite: false,
+    }
+    outline = new T.Group()
+    outline.add(
+      new T.LineSegments(
+        new T.BufferGeometry().setFromPoints(lines),
+        new T.LineBasicMaterial(color),
+      ),
+      new T.Points(
+        new T.BufferGeometry().setFromPoints(
+          [...unit.points].map((i) => V(m().points[i])),
+        ),
+        new T.PointsMaterial({ ...color, size: 9, sizeAttenuation: false }),
+      ),
+    )
+    for (const obj of outline.children) obj.renderOrder = 7
+    world.add(outline)
+    for (const obj of model.children)
+      if (
+        obj.isMesh &&
+        objects.ids.has(faceOwner(m(), m().faces[obj.userData.face]))
+      )
+        obj.material.emissive.setHex(0x094967)
   }
   function refreshSelection() {
     clearHover()
@@ -801,6 +912,7 @@ export function studio(app, edit) {
         obj.material.emissive.setHex(i === selected ? 0x124b42 : 0)
         obj.material.color.set(m().faces[i].color)
       }
+    showObjects()
     preview()
     menu()
   }
@@ -908,6 +1020,7 @@ export function studio(app, edit) {
       n = options[choice]?.ids.length,
       f = draft.faces[selected]
     let html = `<h2>三维工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.curves?.length ?? 0} 曲线 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
+    html += objects.panel(mode === 'pick')
     const validFaces = model.children.filter((o) => o.isMesh).length
     const invalid = draft.faces.length - validFaces
     const ready = validFaces > 0 && !invalid
@@ -1145,7 +1258,7 @@ export function studio(app, edit) {
     if (!start) {
       if (mode === 'line3' && (m().edges.length || m().curves?.length)) {
         const count = m().edges.length + (m().curves?.length ?? 0)
-        app.commit(() => confirmVertex(m(), p, true))
+        app.commit(() => confirmPoint(p, true))
         if (count !== m().edges.length + (m().curves?.length ?? 0)) redraw()
       }
       origin = start = p.clone()
@@ -1169,8 +1282,8 @@ export function studio(app, edit) {
       return toast('三点过近或共线，请调整终点')
     if (
       !app.commit(() => {
-        const a = confirmVertex(m(), start),
-          end = confirmVertex(m(), p)
+        const a = confirmPoint(start),
+          end = confirmPoint(p)
         if (control) addCurve(m(), curveType(), a, end, control)
         else edge(m(), a, end)
       })
@@ -1195,7 +1308,7 @@ export function studio(app, edit) {
     }
     if (mode === 'endpoint') {
       const p = initial()
-      app.commit(() => confirmVertex(m(), p))
+      app.commit(() => confirmPoint(p))
       redraw()
     } else if (drawing()) {
       const p = initial()
@@ -1207,36 +1320,74 @@ export function studio(app, edit) {
     overlay.updateFields()
   }
   function position(e) {
-    const target = location(e)
-    if (!target || !cursor.locate(target.position, target.snapTarget))
-      return false
-    if (stroke.active) {
-      stroke.locate(cursor.position)
-      updateStroke()
-    }
-    if (mode === 'pick' || mode === 'paint') {
-      let j = null
-      if (mode === 'pick') {
-        if (target.snapTarget?.rank === 0) j = target.snapTarget.id
-        else if (!snap || e.altKey) {
-          const b = canvas.getBoundingClientRect()
-          j =
-            candidatesAt(
-              { points: m().points, edges: [] },
-              cam,
-              b.width,
-              b.height,
-              e.clientX - b.left,
-              e.clientY - b.top,
-            )[0]?.id ?? null
-        }
+    const picking = mode === 'pick' || mode === 'paint'
+    const hit = picking
+      ? cast(e).intersectObjects(
+          model.children.filter(
+            (o) =>
+              o.isMesh &&
+              (!objects.inside ||
+                faceOwner(m(), m().faces[o.userData.face]) === objects.inside),
+          ),
+          false,
+        )[0]
+      : null
+    const target =
+      location(e) ?? (hit ? { position: hit.point, snapTarget: null } : null)
+    if (target && cursor.locate(target.position, target.snapTarget)) {
+      if (stroke.active) {
+        stroke.locate(cursor.position)
+        updateStroke()
       }
-      const hit = cast(e).intersectObjects(
-        model.children.filter((o) => o.isMesh),
-        false,
-      )[0]
-      editing = mode === 'pick' ? (target.snapTarget?.curve?.id ?? null) : null
-      selected = !editing && j === null && hit ? hit.object.userData.face : null
+    } else if (!picking) return false
+    if (picking) {
+      let t = target?.snapTarget
+      if (mode === 'pick' && (!snap || e.altKey)) {
+        const b = canvas.getBoundingClientRect()
+        t = candidatesAt(
+          m(),
+          cam,
+          b.width,
+          b.height,
+          e.clientX - b.left,
+          e.clientY - b.top,
+          geometryIndex,
+          objects.inside,
+        )[0]
+      }
+      let j = mode === 'pick' && t?.rank === 0 ? t.id : null
+      const face = hit ? m().faces[hit.object.userData.face] : null
+      const id =
+        j !== null
+          ? owner(m(), j)
+          : t?.curve
+            ? owner(m(), t.curve.start)
+            : t?.edges.length
+              ? owner(m(), m().edges[t.edges[0]][0])
+              : face
+                ? faceOwner(m(), face)
+                : null
+      if (mode === 'pick' && !objects.inside) {
+        objects.pick(id, e.ctrlKey || e.metaKey)
+        selected = editing = vertex = null
+        refreshSelection()
+        changed()
+        return true
+      }
+      if (j !== null && owner(m(), j) !== objects.scope()) j = null
+      editing =
+        mode === 'pick' &&
+        t?.curve &&
+        owner(m(), t.curve.start) === objects.scope()
+          ? t.curve.id
+          : null
+      selected =
+        !editing &&
+        j === null &&
+        face &&
+        faceOwner(m(), face) === objects.scope()
+          ? hit.object.userData.face
+          : null
       vertex = j
       refreshSelection()
     }
@@ -1389,6 +1540,7 @@ export function studio(app, edit) {
             .curves.filter((c) => c.start !== vertex && c.end !== vertex)
             .map((c) => ({ ...c, start: adjust(c.start), end: adjust(c.end) }))
         m().points.splice(vertex, 1)
+        m().owners?.splice(vertex, 1)
         m().edges = m()
           .edges.filter((e) => !e.includes(vertex))
           .map((e) => e.map(adjust))
@@ -1495,7 +1647,7 @@ export function studio(app, edit) {
         if (curve) {
           if (
             !app.commit(() =>
-              m().faces.push({ ids: [], color: col, sweep: mesh }),
+              m().faces.push(meshFace(mesh, owner(m(), curve.start))),
             )
           )
             throw Error('网格过大')
@@ -1594,9 +1746,10 @@ export function studio(app, edit) {
     inputs.forEach((el) => (el.required = true))
     const draw = ghostPreview(form)
     const warning = form.querySelector('[role=alert]')
-    function apply(target) {
+    function apply(target, preview = false) {
       const values = inputs.map((el) => el.valueAsNumber)
-      primitive(
+      const build = preview ? shapeGeometry : primitive
+      build(
         target,
         k === 'cube' ? 'box' : k,
         values.slice(-3),
@@ -1611,7 +1764,7 @@ export function studio(app, edit) {
       if (!form.checkValidity()) return
       try {
         const temp = blank()
-        apply(temp)
+        apply(temp, true)
         draw(temp)
       } catch {
         warning.textContent = '最长边必须小于其余边长之和，请调整尺寸。'
@@ -1627,6 +1780,7 @@ export function studio(app, edit) {
       }
       $('dialog').close()
       mode = 'pick'
+      objects.reset()
       axis = editing = start = control = vertex = selected = origin = null
       choice = method = 0
       cursor.snapTarget = null
@@ -1658,12 +1812,26 @@ export function studio(app, edit) {
     }
   }
   function action(a) {
-    let [k, i] = a.split(':')
+    let [k, i, partId] = a.split(':')
     if (eraseSession || viewing) return
     if (k === 'views') return viewMenu()
     if (k === 'orient') return changeView(i)
     if (k === 'solo') return inspectWork()
-    if (k === 'eraseBox') {
+    const boxing = k === 'part' && (i === 'box' || i === 'split')
+    if (k === 'paint' && m().parts && !objects.inside) {
+      toast('请先选择物体并进入内部，再上色')
+      return action('pick')
+    }
+    if (k === 'part' && !boxing) {
+      if (flight || paused || stroke.active || start || control)
+        return toast('请先完成或取消当前笔画')
+      if (measuring) {
+        measuring = false
+        tape.clear()
+      }
+      return objects.act(i, partId)
+    }
+    if (k === 'eraseBox' || boxing) {
       reference.visible = false
       if (flight || paused || stroke.active || start || control)
         return toast('请先完成或取消当前绘制，暂停的自由曲线需切回自由画笔')
@@ -1678,25 +1846,40 @@ export function studio(app, edit) {
       if (guide) guide.visible = false
       helpers.visible = handle.visible = false
       const draft = m()
+      if (outline) outline.visible = false
       eraseSession = marquee(
         s,
         draft,
         () => {
           eraseSession = null
+          if (outline) outline.visible = true
           if (quick) quick.visible = true
           preview()
           focusCanvas()
         },
         (batch) => {
           if (m() !== draft) return
+          if (boxing) return objects.boxed(batch, i === 'split')
           const ok = app.commit(
             () => {
-              app.d.draft = eraseDraft(draft, batch)
+              const next = eraseDraft(draft, batch)
+              if (next.parts) {
+                const touched = new Set(batch.map((u) => unitOwner(draft, u)))
+                for (const id of next.owners) touched.delete(id)
+                for (const f of next.faces) if (f.sweep) touched.delete(f.owner)
+                prune(next, touched)
+              }
+              app.d.draft = next
             },
             false,
             true,
           )
           if (ok) {
+            if (
+              !objects.inside ||
+              !m().parts?.some((p) => p.id === objects.inside)
+            )
+              objects.reset()
             selected = vertex = editing = null
             cursor.snapTarget = null
             choice = method = 0
@@ -1706,6 +1889,13 @@ export function studio(app, edit) {
           redraw()
           focusCanvas()
         },
+        boxing ? (i === 'split' ? '分离部件' : '框选物体') : '',
+        boxing
+          ? (all, hits) => objects.boxFilter(all, hits, i === 'split')
+          : objects.inside
+            ? (all, hits) =>
+                hits.filter((u) => unitOwner(draft, u) === objects.inside)
+            : undefined,
       )
       return
     }
@@ -1769,6 +1959,7 @@ export function studio(app, edit) {
           !app.commit(() => (app.d.draft = k === 'table' ? table() : blank()))
         )
           return
+        objects.reset()
         mode = k === 'table' ? 'pick' : 'line3'
         reset()
         focusCanvas()
@@ -1846,6 +2037,7 @@ export function studio(app, edit) {
         }
         dragging = false
         updateStroke()
+        if (k !== 'pick' && !objects.inside) objects.reset()
         if (k !== 'end') mode = k
         axis = editing = start = control = selected = vertex = null
         origin = null
@@ -2005,7 +2197,11 @@ export function studio(app, edit) {
         }
         action('end')
       }
-      if (e.key === 'Delete') remove()
+      if (e.key === 'Delete') {
+        if (mode === 'pick' && !objects.inside && objects.ids.size)
+          action('part:delete')
+        else remove()
+      }
     },
     dispose() {
       eraseSession?.()

@@ -335,6 +335,8 @@ with sync_playwright() as pw:
     click('fill')
     assert len(draft()['faces']) == 1
     click('pick')
+    click('part:toggle:base')
+    click('part:enter')
     mouse.click(x, y-80)
     field = page.locator('[data-key=control1]')
     prior = draft()
@@ -456,6 +458,8 @@ with sync_playwright() as pw:
     mouse.dblclick(x+160,y+113)
     assert len(draft()['points']) == 7 and state()[0] == before[0]+2
     click('pick')
+    click('part:toggle:base')
+    click('part:enter')
     mouse.click(x+160,y+113)
     field = page.locator('[data-key=p0]')
     field.fill('345.25')

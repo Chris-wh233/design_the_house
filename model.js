@@ -1,3 +1,4 @@
+import { addPart, append } from './studio/parts.js'
 import { addCurve, boundary, evaluate, samples } from './studio/curves.js'
 import * as T from 'three'
 import { blank } from './geometry.js'
@@ -253,7 +254,22 @@ export function polygonVertices(lengths) {
   return pts.map(([x, y]) => [x - center[0], y - center[1]])
 }
 
-export function primitive(m, shape, [x, y, z], sizes, color, plane = 'XZ') {
+export function primitive(m, shape, center, sizes, color, plane) {
+  const src = blank()
+  shapeGeometry(src, shape, center, sizes, color, plane)
+  const label = {
+    box: '方体',
+    cyl: '圆柱',
+    sphere: '球体',
+    triangle: '三角形',
+    quad: '四边形',
+    circle: '圆形',
+  }[shape]
+  const id = addPart(m, label + ' ' + ((m.parts?.length ?? 0) + 1))
+  append(m, src, id)
+  return id
+}
+export function shapeGeometry(m, shape, [x, y, z], sizes, color, plane = 'XZ') {
   const [w, h, d = w] = sizes
   const add = (ids) => {
     ids.forEach((a, i) => edge(m, a, ids[(i + 1) % ids.length]))

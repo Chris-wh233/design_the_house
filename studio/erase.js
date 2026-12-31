@@ -242,6 +242,7 @@ export function eraseDraft(m, selected) {
     map.set(i, map.size)
     return true
   })
+  if (next.owners) next.owners = next.owners.filter((_, i) => map.has(i))
   function remap(i) {
     if (!map.has(i)) throw Error('Missing retained vertex')
     return map.get(i)

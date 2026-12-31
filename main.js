@@ -1,4 +1,5 @@
 import { showHelp } from './help.js'
+import { validParts } from './studio/parts.js'
 import { validCurves } from './studio/curves.js'
 import {
   loadProject,
@@ -34,6 +35,11 @@ let d,
   mode = 'plan',
   locked = false,
   saved = true
+let priorFormat = 0,
+  lastBackup
+const partFormat = (project) =>
+  (project.draft.version === 3 ? 1 : 0) |
+  (project.assets.some((a) => a.version === 3) ? 2 : 0)
 let baseline = null,
   conflict = false
 function suspend() {
@@ -52,6 +58,7 @@ function initialize() {
     setItem: (k, v) => localStorage.setItem(k, v),
   })
   d = state.data
+  priorFormat = partFormat(d)
   rs = state.rooms
   locked = !!state.locked
   saved = !locked
@@ -91,7 +98,22 @@ function save() {
   try {
     if (localStorage.getItem(key) !== baseline) return suspend()
     const raw = JSON.stringify(d)
+    const format = partFormat(d)
+    if (baseline && format & ~priorFormat && !(priorFormat & 1)) {
+      // Reuse the exact backup on undo/redo or after a failed primary write.
+      if (!lastBackup || localStorage.getItem(lastBackup) !== baseline) {
+        const backup = key + '.beforeParts.' + Date.now()
+        if (localStorage.getItem(backup) !== null)
+          throw Error('backup conflict')
+        localStorage.setItem(backup, baseline)
+        if (localStorage.getItem(backup) !== baseline)
+          throw Error('backup failed')
+        lastBackup = backup
+      }
+      if (localStorage.getItem(key) !== baseline) return suspend()
+    }
     localStorage.setItem(key, raw)
+    priorFormat = format
     baseline = raw
     saved = true
   } catch {
@@ -105,9 +127,9 @@ function commit(fn, struct = false, requireSave = false) {
   let before = JSON.stringify(d)
   try {
     fn()
-    if (!validCurves(d.draft)) {
+    if (!validCurves(d.draft) || !validParts(d.draft)) {
       d = JSON.parse(before)
-      toast('曲线参数无效，请调整坐标')
+      toast('曲线或物体引用无效，已取消修改')
       return false
     }
     if (d.draft.points.length > 20000) {
@@ -137,7 +159,7 @@ function commit(fn, struct = false, requireSave = false) {
     // Destructive batch edits must persist before consuming either history stack.
     if (requireSave && !save()) {
       d = JSON.parse(before)
-      toast('未能保存，已取消框选删除')
+      toast('未能保存，已取消操作')
       return false
     }
     undo.push({ before, mode })
