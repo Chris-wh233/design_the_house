@@ -56,7 +56,6 @@ with sync_playwright() as pw:
     page.evaluate("s=>localStorage.setItem('roomdraft.v1',JSON.stringify(s))",sample)
     page.reload()
     click('studio')
-    click('confirm:studio')
     before=state()
     def drag(a,b):
         mouse.move(*a)
@@ -98,7 +97,6 @@ with sync_playwright() as pw:
     page.evaluate("s=>localStorage.setItem('roomdraft.v1',JSON.stringify(s))",sample)
     page.reload()
     click('studio')
-    click('confirm:studio')
     select()
     old=state()
     page.evaluate("() => {Storage.prototype.setItem=()=>{throw new Error('full')}}")

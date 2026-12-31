@@ -35,6 +35,9 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }""")
     page.goto(url)
+    for action in ['file','examples','demo','useDemo']:
+        page.locator('[data-go="'+action+'"]').first.click()
+    page.reload()
 
     def click(tool):
         page.locator('[data-go="'+tool+'"]').first.click()
@@ -72,12 +75,14 @@ with sync_playwright() as pw:
         f.press('Enter')
 
     check_ruler()
+    click('confirm:space')
     click('studio')
-    click('confirm:studio')
     check_ruler()
     page.set_viewport_size(dict(width=390,height=844))
     assert page.locator('#top').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
     page.set_viewport_size(dict(width=1280,height=820))
+    click('file')
+    click('examples')
     click('table')
     click('saveModel')
     asset = data()['assets'][-1]

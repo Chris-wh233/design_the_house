@@ -27,6 +27,9 @@ with sync_playwright() as pw:
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(url)
+    for action in ['file','examples','demo','useDemo']:
+        page.locator('[data-go="'+action+'"]').first.click()
+    page.reload()
 
     def click(action):
         page.locator(f'[data-go="{action}"]').first.click()
@@ -50,6 +53,8 @@ with sync_playwright() as pw:
     page.locator('dialog [data-go="confirm:space"]').click()
     click('fit')
     click('studio')
+    click('file')
+    click('examples')
     click('table')
     for w,h in sizes:
         resize(w,h)

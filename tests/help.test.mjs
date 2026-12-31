@@ -11,9 +11,9 @@ test('按界面排序，全部分类及操作仍可查阅', () => {
   assert.equal(new Set(names(base)).size, names(base).length)
   for (const [context, first] of Object.entries({
     plan: '户型设计',
-    studio: '家具绘制',
+    studio: '三维绘制',
     space: '三维浏览',
-    store: '家具管理',
+    store: '作品管理',
     flight: '锚点驾驶',
   })) {
     const groups = topics(context)

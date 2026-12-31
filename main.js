@@ -80,6 +80,7 @@ const app = {
   history,
   head,
   confirm,
+  openLibrary,
 }
 function save() {
   if (locked || conflict) return head()
@@ -167,12 +168,14 @@ function history() {
 function restore(from, to) {
   if (!from.length) return
   let prev = from.pop()
-  to.push({ mode: prev.mode, before: JSON.stringify(d) })
+  to.push({ mode, before: JSON.stringify(d) })
   d = JSON.parse(prev.before)
   rs = roomsFor(d)
   save()
-  if (prev.mode === mode && (mode === 'plan' || d.confirmed)) view.reset()
-  else go(d.confirmed ? prev.mode : 'plan')
+  const next =
+    prev.mode === 'space' && (!d.confirmed || !rs.length) ? 'plan' : prev.mode
+  if (next === mode) view.reset()
+  else go(next)
   history()
 }
 function head() {
@@ -180,20 +183,26 @@ function head() {
     `<div class="identity"><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#087968"/><path d="m7 12 11-6 11 6v12l-11 6L7 24zm0 0 11 6 11-6M18 18v12M12.5 9l11 6v6l-5.5 3" stroke="white" stroke-linejoin="round" stroke-width="2"/></svg>筑间</div><i></i><button data-go="file" class="filename"><span>${esc(d.name)}</span>${icon('ChevronDown', 15)}</button><small role="status" class="saved ${saved ? '' : 'warning'}">${saved ? icon('CheckCheck', 15) + '已保存' : locked ? '自动保存暂停' : conflict ? '多页编辑 · 请另存' : d.walls.length > wallLimit ? '超出 800 面墙 · 暂停保存' : '未保存 · 请导出'}</small></div><nav>${[
       ['plan', 'LayoutDashboard', '户型绘制'],
       ['space', 'Box', '三维空间'],
-      ['studio', 'PencilRuler', '家具工坊'],
+      ['studio', 'PencilRuler', '三维工坊'],
     ]
       .map(([k, i, l]) => B(k, i, l, mode === k ? 'active' : ''))
       .join(
         '',
-      )}</nav><div class="right">${B('help', 'CircleHelp', '', '', '使用帮助')}${B('store', 'Warehouse', '仓库', '')}${B('export', 'Download', '导出', 'line', '导出项目')}${B('sidebar', 'PanelRight', '', 'mobile', '属性面板')}</div>`
+      )}</nav><div class="right">${B('help', 'CircleHelp', '', '', '使用帮助')}${B('store', 'Warehouse', '作品库', '')}${B('export', 'Download', '导出', 'line', '导出项目')}${B('sidebar', 'PanelRight', '', 'mobile', '属性面板')}</div>`
 }
 function go(next, arg) {
-  if (next !== 'plan' && (!d.confirmed || !rs.length)) {
+  if (next === 'space' && (!d.confirmed || !rs.length)) {
     confirm(next, arg)
     return
   }
   view?.dispose?.()
   mode = next
+  // Keep navigation per tab, outside the project and its undo stack.
+  if (window.history.state?.workshopView !== mode)
+    window.history.replaceState(
+      { ...window.history.state, workshopView: mode },
+      '',
+    )
   for (let k of ['stage', 'top', 'tools', 'foot', 'hint', 'details', 'action'])
     $('#' + k).replaceChildren()
   document.body.className = mode
@@ -213,10 +222,10 @@ function confirm(next = 'space', arg) {
 function newDialog() {
   modal(
     '新建户型',
-    `<p>可以从空白画布起笔，也可以先输入第一间房的尺寸。当前设计会被替换，建议先导出备份。仓库与工坊草稿会保留。</p>${nameField('我的新家', 'newname', '项目名称')}${pair(field('width', '面宽', 6000, 800, 60000), field('depth', '进深', 4200, 800, 60000))}${pair(field('height', '层高', 2800, 2200, 8000), field('thick', '墙厚', 160, 50, 600))}<div class="actions">${B('empty', 'FilePlus2', '空白画布', 'line')}${B('rect', 'RectangleHorizontal', '创建矩形房间', 'primary')}</div>`,
+    `<p>可以从空白画布起笔，也可以先输入第一间房的尺寸。当前户型与摆放会被替换，建议先导出备份。作品库与工坊草稿会保留。</p>${nameField(d.name, 'newname', '项目名称')}${pair(field('width', '面宽', 6000, 800, 60000), field('depth', '进深', 4200, 800, 60000))}${pair(field('height', '层高', 2800, 2200, 8000), field('thick', '墙厚', 160, 50, 600))}<div class="actions">${B('empty', 'FilePlus2', '空白画布', 'line')}${B('rect', 'RectangleHorizontal', '创建矩形房间', 'primary')}</div>`,
   )
 }
-function replace(data) {
+function replace(data, next = 'plan') {
   if (
     !commit(() => {
       d = data
@@ -224,13 +233,31 @@ function replace(data) {
     })
   )
     return false
-  go('plan')
+  go(next)
   return true
+}
+function startDraft(action) {
+  if (action.startsWith('edit:')) return go('studio', action.slice(5))
+  if (mode !== 'studio') go('studio')
+  view.action(action)
+}
+function openLibrary() {
+  if (d.confirmed && rs.length) return go('space', 'store')
+  const rows = d.assets
+    .map(
+      (a) =>
+        `<div class="row"><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '编辑副本', 'line')}</small></div>`,
+    )
+    .join('')
+  modal(
+    '作品库',
+    `${rows || '<p>暂无作品</p>'}<div class="actions">${B('examples', 'Armchair', '示例')}${rs.length ? B('houseStore', 'Box', '确认户型并摆放', 'primary') : B('plan', 'LayoutDashboard', '户型绘制', 'line')}</div>`,
+  )
 }
 function file() {
   modal(
     '项目管理',
-    `${nameField(d.name, 'title', '项目名称')}<div class="menu">${B('new', 'FilePlus2', '新建户型')}${B('load', 'FolderOpen', '导入项目文件')}${B('export', 'FileJson', '导出项目备份 (.zj)')}${B('demo', 'House', '打开示例户型')}<a href="./roomdraft-source.zip" download>${icon('FileCode2')}下载项目源码</a></div><p>自动保存只保留当前浏览器中的一份设计。换设备或新建项目前请导出备份。</p>`,
+    `${nameField(d.name, 'title', '项目名称')}<div class="menu">${B('new', 'FilePlus2', '新建户型')}${B('load', 'FolderOpen', '导入项目文件')}${B('export', 'FileJson', '导出项目备份 (.zj)')}${B('examples', 'House', '示例')}${B('projectNew', 'FilePlus2', '新建项目')}<a href="./roomdraft-source.zip" download>${icon('FileCode2')}下载项目源码</a></div><p>自动保存只保留当前浏览器中的一份设计。换设备或新建项目前请导出备份。</p>`,
   )
 }
 function help() {
@@ -263,6 +290,7 @@ function action(a) {
       'store',
       'new',
       'useDemo',
+      'projectEmpty',
       'load',
       'newDraft',
       'table',
@@ -304,7 +332,7 @@ function action(a) {
   if (dl.open) dl.close()
   if (['plan', 'space', 'studio'].includes(a)) {
     if (a === mode) return
-    if (mode === 'plan' && !d.confirmed) {
+    if (a === 'space' && !d.confirmed) {
       if (!rs.length) return toast('请先画出闭合户型')
       return modal(
         '确认当前户型',
@@ -315,10 +343,34 @@ function action(a) {
     return
   }
   if (a.startsWith('confirm:')) return confirm(a.split(':')[1])
-  if (a === 'store') {
-    if (mode === 'plan' && !d.confirmed)
-      return toast('请先确认户型，再进入仓库')
-    return go('space', 'store')
+  if (a === 'store') return openLibrary()
+  if (a === 'houseStore') return confirm('space', 'store')
+  if (a === 'examples')
+    return modal(
+      '示例',
+      `<div class="menu">${B('table', 'Armchair', '白蜡木边桌 · 三维作品')}${B('demo', 'House', '向阳居 · 住宅户型')}</div>`,
+    )
+  if (a === 'projectNew')
+    return modal(
+      '新建项目',
+      `<p>将替换当前户型、摆放、作品库和草稿。请先导出需要保留的项目。</p><div class="actions">${B('close', null, '取消')}${B('projectEmpty', 'FilePlus2', '新建空白项目', 'primary')}</div>`,
+    )
+  if (a === 'projectEmpty') return replace(base(), 'studio')
+  if (a.startsWith('replaceDraft:')) return startDraft(a.slice(13))
+  if (a === 'table' || a === 'newDraft' || a.startsWith('edit:')) {
+    const m = d.draft
+    if (
+      m.points.length ||
+      m.faces.length ||
+      m.edges.length ||
+      m.curves?.length ||
+      m.name !== base().draft.name
+    )
+      return modal(
+        '替换当前草稿',
+        `<p>将替换「${esc(m.name)}」。保留户型、摆放和作品库。可撤销恢复。</p><div class="actions">${B('close', null, '取消')}${B('replaceDraft:' + a, 'Check', '确认替换', 'primary')}</div>`,
+      )
+    return startDraft(a)
   }
   if (a === 'sidebar') {
     document.body.classList.toggle('open')
@@ -340,10 +392,15 @@ function action(a) {
     case 'demo':
       return modal(
         '打开示例户型',
-        `<p>当前户型及摆放将被替换，保留仓库与草稿。可撤销恢复。</p>${B('useDemo', 'House', '打开向阳居', 'primary wide')}`,
+        `<p>当前户型及摆放将被替换，保留作品库与草稿。可撤销恢复。</p>${B('useDemo', 'House', '打开向阳居', 'primary wide')}`,
       )
     case 'useDemo':
-      return replace({ ...sample(), assets: d.assets, draft: d.draft })
+      return replace({
+        ...sample(),
+        name: d.name === base().name ? '向阳居' : d.name,
+        assets: d.assets,
+        draft: d.draft,
+      })
     case 'load':
       return $('#import').click()
     case 'export':
@@ -364,7 +421,7 @@ $('#import').onchange = async (e) => {
     roomsFor(n)
     if (current !== view || view?.unfinished || snapshot !== JSON.stringify(d))
       return toast('编辑内容已变化，请重新选择文件')
-    if (!replace(n)) return
+    if (!replace(n, n.walls.length ? 'plan' : 'studio')) return
     if (n.walls.length > wallLimit)
       return toast('已打开超限项目，请删减至 800 面墙以内再保存')
     toast(
@@ -450,7 +507,14 @@ document.addEventListener('keydown', (e) => {
   view.key?.(e)
 })
 initialize()
-go('plan')
+const previous = window.history.state?.workshopView
+go(
+  previous === 'space' && d.confirmed && rs.length
+    ? 'space'
+    : previous === 'studio' || (previous !== 'plan' && !d.walls.length)
+      ? 'studio'
+      : 'plan',
+)
 
 // A single writer owns this origin's project. Also compare the exact previous
 // bytes on each write, including browsers without Web Locks.

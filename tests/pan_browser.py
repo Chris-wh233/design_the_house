@@ -55,7 +55,6 @@ with sync_playwright() as pw:
     page.evaluate("s=>localStorage.setItem('roomdraft.v1',JSON.stringify(s))",sample)
     page.reload()
     click('studio')
-    click('confirm:studio')
     for i,n in enumerate([0,250,0]):
         f=page.locator('[data-coordinate]').nth(i)
         f.fill(str(n))

@@ -35,6 +35,9 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }""")
     page.goto(url)
+    for action in ['file','examples','demo','useDemo']:
+        page.locator('[data-go="'+action+'"]').first.click()
+    page.reload()
 
     def click(tool):
         page.locator('[data-go="'+tool+'"]').first.click()
@@ -56,8 +59,8 @@ with sync_playwright() as pw:
     def save():
         button('dialog [data-save]')
         page.wait_for_timeout(150)
+    click('confirm:space')
     click('studio')
-    click('confirm:studio')
     click('freehand')
     before=state()[1]
     click('bindings')
@@ -73,6 +76,7 @@ with sync_playwright() as pw:
     save()
     assert state()[1]==before
     page.reload()
+    click('plan')
     height=page.locator('[data-key=height]').first
     height.fill('2900')
     height.press('Enter')

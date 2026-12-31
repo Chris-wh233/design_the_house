@@ -36,9 +36,15 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }""")
     page.goto(url)
+    for action in ['file','examples','demo','useDemo']:
+        page.locator('[data-go="'+action+'"]').first.click()
+    page.reload()
 
     def click(tool):
         page.locator('[data-go="'+tool+'"]').first.click()
+        if tool in ('newDraft','table') or tool.startswith('edit:'):
+            accept=page.locator('dialog[open] [data-go="replaceDraft:'+tool+'"]')
+            if accept.count():accept.click()
 
     def data():
         return page.evaluate("JSON.parse(localStorage['roomdraft.v1'])")
@@ -64,8 +70,8 @@ with sync_playwright() as pw:
         v=get();click(k);assert get()!=v;click(k);assert get()==v
     assert data()==old
     page.reload()
+    click('confirm:space')
     click('studio')
-    click('confirm:studio')
     canvas = page.locator('canvas')
     b = canvas.bounding_box()
     x, y = b['x'] + b['width']/2, b['y'] + b['height']/2
@@ -513,8 +519,8 @@ with sync_playwright() as pw:
     print('WebGL studio, old .zj, snap, split, edit, undo/redo, reload, brushes OK')
     # Exercise the public project/plan controls in an isolated profile.
     click('help')
-    assert 'GLB' in page.locator('dialog').inner_text()
-    click('close')
+    assert '导出 GLB' in page.locator('.manual-list').inner_text()
+    kb.press('Escape')
     click('file')
     click('new')
     page.locator('dialog [data-key=width]').fill('7200')
@@ -624,8 +630,6 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }''')
     page.goto(url)
-    click('studio')
-    click('confirm:studio')
     mouse,kb=page.mouse,page.keyboard
     b=page.locator('canvas').bounding_box()
     x,y=b['x']+b['width']/2,b['y']+b['height']/2
@@ -711,6 +715,8 @@ with sync_playwright() as pw:
     print('First person steering, rewind, markers, map, focus and persistence OK')
     click('studio')
     # Precision, local path recovery, display controls and target braking.
+    click('file')
+    click('examples')
     click('table')
     click('freehand')
     for i,n in enumerate([480,940,930]):
@@ -793,8 +799,6 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }''')
     page.goto(url)
-    click('studio')
-    click('confirm:studio')
     mouse,kb=page.mouse,page.keyboard
     click('freehand')
     for i,n in enumerate([100,300,200]):
@@ -854,8 +858,11 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }''')
     page.goto(url)
+    for action in ['file','examples','demo','useDemo']:
+        page.locator('[data-go="'+action+'"]').first.click()
+    page.reload()
+    click('confirm:space')
     click('studio')
-    click('confirm:studio')
     mouse,kb=page.mouse,page.keyboard
     b=page.locator('canvas').bounding_box()
     x,y=b['x']+b['width']/2,b['y']+b['height']/2
@@ -939,7 +946,6 @@ with sync_playwright() as pw:
         """ + ("Storage.prototype.getItem=()=>{throw Error('denied')}" if failure=='read' else ''))
         page.goto(url)
         click('studio')
-        click('confirm:studio')
         assert page.evaluate("localStorage['roomdraft.v1']") == raw
         assert not errors, errors
         ctx.close()

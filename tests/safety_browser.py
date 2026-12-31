@@ -36,6 +36,9 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }""")
     page.goto(url)
+    for action in ['file','examples','demo','useDemo']:
+        page.locator('[data-go="'+action+'"]').first.click()
+    page.reload()
 
     def click(tool):
         page.locator('[data-go="'+tool+'"]').first.click()
@@ -95,10 +98,11 @@ with sync_playwright() as pw:
     assert len(data()['walls'])==800
     print('Wall limit, atomic box and 801-wall recovery OK')
     click('file')
+    click('examples')
     click('demo')
     click('useDemo')
+    click('confirm:space')
     click('studio')
-    click('confirm:studio')
     click('freehand')
     page.mouse.click(440,390)
     page.keyboard.press('Enter')
@@ -144,8 +148,8 @@ with sync_playwright() as pw:
     with page.expect_download() as large:
         click('export')
     click('file')
-    click('demo')
-    click('useDemo')
+    click("projectNew")
+    click("projectEmpty")
     page.locator('#import').set_input_files(large.value.path())
     page.locator('.filename').get_by_text('容量测试').wait_for()
     with page.expect_download() as again:

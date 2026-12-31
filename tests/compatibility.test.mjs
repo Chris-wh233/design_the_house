@@ -195,3 +195,19 @@ test('允许打开超出绘制上限的旧户型，拒绝超过恢复上限的�
   d.walls.push({ id: 'extra', a: [1, 0], b: [2, 0], holes: [] })
   assert.throws(() => read(d))
 })
+
+test('首次进入空白工坊，无户型的草稿和作品可独立重载', () => {
+  const state = loadProject({ getItem: () => null })
+  assert.ok(state.fresh)
+  assert.deepEqual(state.rooms, [])
+  const d = state.data
+  assert.deepEqual(d.walls, [])
+  assert.equal(d.confirmed, false)
+  assert.deepEqual(d.draft, blank())
+  d.draft.points.push([100, 200, 300])
+  d.assets.push({ ...table(), id: 'desk' })
+  const loaded = loadProject({ getItem: () => JSON.stringify(d) })
+  assert.deepEqual(loaded.data, d)
+  assert.deepEqual(loaded.rooms, [])
+  assert.ok(!loaded.fresh && !loaded.locked)
+})

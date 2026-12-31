@@ -179,7 +179,7 @@ export function rectangle(x, y, w, h) {
 }
 export function base() {
   return {
-    name: '我的新家',
+    name: '未命名项目',
     walls: [],
     rooms: [],
     height: 2800,
@@ -191,7 +191,7 @@ export function base() {
   }
 }
 export function blank() {
-  return { name: '未命名家具', points: [], edges: [], faces: [] }
+  return { name: '未命名作品', points: [], edges: [], faces: [] }
 }
 export function sample() {
   let d = base()

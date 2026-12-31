@@ -388,18 +388,18 @@ export function space(app, arg) {
         ['overview', 'Box', '总览'],
         ['walk', 'Footprints', '漫游'],
         null,
-        ['library', 'Warehouse', '仓库'],
+        ['library', 'Warehouse', '作品库'],
         ['studio', 'PencilRuler', '制作'],
       ],
       showStore ? 'library' : walk ? 'walk' : 'overview',
     )
     $('#foot').innerHTML = walk ? '' : bottom()
-    let html = `<h2>${walk ? '室内漫游' : '三维空间'}<small>${app.rs.length} 个空间</small></h2>${B(walk ? 'overview' : 'walk', walk ? 'Box' : 'Footprints', walk ? '返回总览' : '进入漫游', 'line wide')}${section('进入房间')}${rows(app.rs, 'visit')}<hr>${B('library', 'Warehouse', `我的仓库 · ${list.length} 件`, 'line wide')}`
+    let html = `<h2>${walk ? '室内漫游' : '三维空间'}<small>${app.rs.length} 个空间</small></h2>${B(walk ? 'overview' : 'walk', walk ? 'Box' : 'Footprints', walk ? '返回总览' : '进入漫游', 'line wide')}${section('进入房间')}${rows(app.rs, 'visit')}<hr>${B('library', 'Warehouse', `作品库 · ${list.length} 件`, 'line wide')}`
     if (showStore || held)
-      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>家具仓库<small>${list.length} 件</small></h2>${held ? `<div class="tip">正在摆放 ${esc(held.name)}${scaleField(scale)}${pair(B('turn', 'RotateCw', '旋转', 'line'), B('cancel', 'X', '取消', 'line'))}</div>` : ''}${list.map((a) => `<div class="row"><b style="background:${a.faces[0]?.color || '#ccc'}">${icon('Box')}</b><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '', '', '编辑副本')}${B('place:' + a.id, null, '摆放', 'line')}</small></div>`).join('') || '<p>仓库暂无家具</p>'}`
+      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>作品库<small>${list.length} 件</small></h2>${held ? `<div class="tip">正在摆放 ${esc(held.name)}${scaleField(scale)}${pair(B('turn', 'RotateCw', '旋转', 'line'), B('cancel', 'X', '取消', 'line'))}</div>` : ''}${list.map((a) => `<div class="row"><b style="background:${a.faces[0]?.color || '#ccc'}">${icon('Box')}</b><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '', '', '编辑副本')}${B('place:' + a.id, null, '摆放', 'line')}</small></div>`).join('') || '<p>作品库暂无作品</p>'}`
     if (v && !held)
       html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${scaleField(held ? scale : v.scale)}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('duplicate', 'Copy', '再放一个', 'line wide')}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
-    panel(html, B('studio', 'PencilRuler', '制作家具', 'primary wide'))
+    panel(html, B('studio', 'PencilRuler', '三维工坊', 'primary wide'))
     app.history()
   }
   function cancel() {
@@ -471,7 +471,6 @@ export function space(app, arg) {
     }
     cancel()
     showStore = k === 'library' || k === 'place' || k === 'cancel'
-    if (k === 'edit') return app.go('studio', i)
     if (k === 'place') place(asset(i))
     if (k === 'walk' || k === 'visit') enter(+i || 0)
     if (k === 'overview' || k === 'fit') overview()

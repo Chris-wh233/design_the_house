@@ -1,4 +1,4 @@
-import { fits, length, roomsFor, sample } from './geometry.js'
+import { base, fits, length, roomsFor, sample } from './geometry.js'
 import { validCurves } from './studio/curves.js'
 
 export const key = 'roomdraft.v1'
@@ -39,8 +39,7 @@ export function loadProject(storage) {
     const data = sample()
     return { data, rooms: roomsFor(data), locked: true, backedUp }
   }
-  const data = sample()
-  return { data, rooms: roomsFor(data), fresh: true }
+  return { data: base(), rooms: [], fresh: true }
 }
 
 export function read(v) {

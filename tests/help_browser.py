@@ -35,6 +35,9 @@ with sync_playwright() as pw:
             return set.apply(this,args)
         }""")
     page.goto(url)
+    for action in ['file','examples','demo','useDemo']:
+        page.locator('[data-go="'+action+'"]').first.click()
+    page.reload()
 
     def click(tool):
         page.locator('[data-go="'+tool+'"]').first.click()
@@ -89,10 +92,10 @@ with sync_playwright() as pw:
     check("三维浏览")
     close()
     click("store")
-    check("家具管理")
+    check("作品管理")
     close()
     click('studio')
-    check('家具绘制')
+    check('三维绘制')
     close()
     click('freehand')
     page.locator('canvas').first.click()

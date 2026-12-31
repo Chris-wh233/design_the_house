@@ -277,7 +277,7 @@ export function studio(app, edit) {
   const cursor = new SpatialAnchor(),
     gesture = new ConfirmGesture()
   canvas.tabIndex = 0
-  canvas.setAttribute('aria-label', '家具工坊三维绘制画布')
+  canvas.setAttribute('aria-label', '三维工坊绘制画布')
   const focusCanvas = () => canvas.focus({ preventScroll: true })
   const drawing = () => ['line3', 'curve', 'arc'].includes(mode)
   const initial = () =>
@@ -704,7 +704,7 @@ export function studio(app, edit) {
     let draft = m(),
       n = options[choice]?.ids.length,
       f = draft.faces[selected]
-    let html = `<h2>家具工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.curves?.length ?? 0} 曲线 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
+    let html = `<h2>三维工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.curves?.length ?? 0} 曲线 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
     const validFaces = model.children.filter((o) => o.isMesh).length
     const invalid = draft.faces.length - validFaces
     const ready = validFaces > 0 && !invalid
@@ -827,15 +827,15 @@ export function studio(app, edit) {
               B('loop', 'Pentagon', '闭合', 'line'),
             )
           : '')
-    html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !ready)}</div>`
+    html += `<hr><div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !ready)}</div>`
     panel(
       html,
       B(
         'saveModel',
         'PackagePlus',
-        '存入仓库',
+        '存入作品库',
         'primary wide',
-        '存入仓库',
+        '存入作品库',
         !ready,
       ),
     )
@@ -1489,7 +1489,8 @@ export function studio(app, edit) {
         break
       case 'newDraft':
       case 'table':
-        app.commit(() => (app.d.draft = k === 'table' ? table() : blank()))
+        if (!app.commit(() => (app.d.draft = k === 'table' ? table() : blank())))
+          return
         mode = k === 'table' ? 'pick' : 'line3'
         reset()
         focusCanvas()
@@ -1547,8 +1548,8 @@ export function studio(app, edit) {
         let copy = structuredClone(m())
         copy.id = uid()
         if (!app.commit(() => app.d.assets.push(copy))) return
-        toast('作品已入库，点击「摆放」添加到房间')
-        app.go('space', 'store')
+        toast('作品已入库')
+        app.openLibrary()
         return
       }
       default:
