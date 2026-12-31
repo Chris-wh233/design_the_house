@@ -222,7 +222,7 @@ export function flightTools({
       hit = { point: vector(path.route[0].p), label: '起点' }
     else if (kind === 'aim')
       hit =
-        nav.predict(cursor.position, eye.getWorldDirection(new Vector3())) ??
+        nav.predict(eye.position, eye.getWorldDirection(new Vector3())) ??
         nav.aim(eye, root.clientWidth, root.clientHeight, kind)
     else hit = nav.aim(eye, root.clientWidth, root.clientHeight, kind)
     if (pilot.lock(hit)) recenter()

@@ -312,3 +312,19 @@ export function flightLook({
     },
   }
 }
+
+// Offset in the viewing frame so roll, rear view and free look orbit the tip.
+export function followEye(eye, tip, distance) {
+  eye.position.copy(tip)
+  if (!distance) return
+  eye.translateZ(distance)
+  eye.translateY(distance * 0.24 * Math.tan(MathUtils.degToRad(eye.fov / 2)))
+}
+
+export function zoomFollow(distance, delta) {
+  return MathUtils.clamp(
+    distance * Math.exp(MathUtils.clamp(delta, -500, 500) * 0.002),
+    30,
+    10000,
+  )
+}

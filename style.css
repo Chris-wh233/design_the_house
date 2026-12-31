@@ -1232,7 +1232,7 @@ dialog:has(.guide) { width: min(610px,94vw); }
 .fp-forward { border-color:#ea7908; z-index:2; }
 .fp-forward.edge { border:none;box-shadow:none;text-align:center;font: bold 20px/18px system-ui;color:#e77300;text-shadow:0 0 3px white; }
 .fp-offset { left:50%;top:calc(50% + 25px);white-space:nowrap;background:#783d0cf2;color:white;font-size:12px;padding:3px 9px;border-radius:10px; }
-.fp:has(.fp-offset:not([hidden])) .fp-controls { max-height:calc(50% - 60px); }
+.fp:not(.following):has(.fp-offset:not([hidden])) .fp-controls { max-height:calc(50% - 60px); }
 .fp-settings label:has([data-invert]) {display:flex;align-items:center;gap:4px}
 .fp [data-pointer] {color:var(--g);background:#e3f5ef}
 .fp-crossing,.fp-marker.crossed { background:#08a856; }
@@ -1251,4 +1251,25 @@ dialog:has(.guide) { width: min(610px,94vw); }
 .fp-near [data-cross-info]:not([hidden]) {
   display:block; margin-top:4px; padding:3px 8px; border-radius:6px;
   color:#046838; background:#d7f8e6; font-weight:600;
+}
+.fp .fp-switch { left:12px;bottom:16px;background:#fff;color:var(--g);font-weight:600; }
+.fp.following .fp-switch { left:auto;right:12px; }
+.fp .fp-controls { max-width:calc(100% - 220px); }
+.fp.following .fp-controls { max-height:calc(38% - 36px); }
+.fp-tip {
+  position:absolute;left:50%;top:62%;pointer-events:none;
+  width:16px;height:16px;border-radius:50%;border:2px solid white;
+  background:#f18a24;box-shadow:0 1px 5px #15242655;transform:translate(-50%,-50%);
+}
+.fp-tip.blocked { border-style:dashed; background:#ed8219b8; }
+.fp-tip.contact { background:#08a856; }
+.fp-tip i { position:absolute;left:50%;top:50%;transform-origin:left;border-top:2px dashed #ea7915; }
+.fp-tip::after {
+  content:attr(data-label);position:absolute;left:19px;top:-4px;white-space:nowrap;
+  padding:2px 6px;background:#ffffffdb;border-radius:5px;font-size:12px;color:#854515;
+}
+@media(max-width:850px){
+ .fp .fp-controls { max-width:96%;bottom:44px;max-height:calc(50% - 74px); }
+ .fp.following .fp-controls { max-height:calc(38% - 62px); }
+ .fp .fp-switch { bottom:6px; }
 }

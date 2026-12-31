@@ -1,5 +1,5 @@
 import { crossingIndex } from './crossings.js'
-import { flightLook } from './look.js'
+import { flightLook, followEye, zoomFollow } from './look.js'
 import { bindings, Controls, configure } from './bindings.js'
 import { helix } from './sweep.js'
 import { MAX_SAMPLES } from './brushes/freehand.js'
@@ -384,10 +384,12 @@ export function flightView({
   const root = document.createElement('div')
   root.className = 'fp'
   root.tabIndex = 0
-  root.setAttribute('aria-label', '第一人称自由绘制')
+  root.setAttribute('aria-label', '锚点驾驶')
   const field = (key, label, min, max) =>
     `<label>${label}<input data-param="${key}" type="number" step="any" min="${min}" max="${max}" required></label>`
   root.innerHTML = `
+    <button class="fp-switch fp-card" title="Ctrl 解锁后切换视角" data-camera>第三人称</button>
+    <div class="fp-tip" hidden><i></i></div>
     <div class="fp-map fp-card" title="点击小地图后滚轮缩放，双击比例尺复位">
       <canvas aria-label="以锚点为中心的正交小地图"></canvas>
       <div class="fp-axes">${axes.map((a) => '<button data-axis="' + a + '">' + a + '</button>').join('')}</div>
@@ -476,9 +478,14 @@ export function flightView({
     aim.classList.toggle('crossed', !!hits.length)
     aim.classList.toggle(
       'coincident',
-      !!nearest &&
+      !following &&
+        !!nearest &&
         nearest.distanceTo(p) < 1e-6 &&
         hits.some((h) => h.point.distanceTo(p) < 1e-6),
+    )
+    tip.classList.toggle(
+      'contact',
+      following && hits.some((h) => h.point.distanceTo(p) < 1e-6),
     )
     marker.classList.toggle(
       'crossed',
@@ -594,9 +601,38 @@ export function flightView({
     fields()
     dirty = true
   }
+  const cameraButton = el('[data-camera]'),
+    tip = el('.fp-tip')
+  let following = false
+  settings.followDistance ??= 600
+  root.addEventListener(
+    'wheel',
+    (e) => {
+      if (!following || e.defaultPrevented || e.ctrlKey || e.target !== root)
+        return
+      e.preventDefault()
+      settings.followDistance = zoomFollow(
+        settings.followDistance,
+        e.deltaY *
+          (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? root.clientHeight : 1),
+      )
+      dirty = true
+    },
+    { passive: false },
+  )
   root.oncontextmenu = (e) => e.preventDefault()
   root.onclick = (e) => {
     const b = e.target.closest('button')
+    if (b === cameraButton) {
+      following = !following
+      root.classList.toggle('following', following)
+      cameraButton.textContent = following ? '第一人称' : '第三人称'
+      tip.hidden = !following
+      dirty = true
+      frame()
+      focus()
+      return
+    }
     if (b?.hasAttribute('data-link-roll')) {
       delete settings.rollAngle
       delete settings.rollRate
@@ -838,11 +874,32 @@ export function flightView({
       el('[data-radius]').value = pilot.radius
     el('[data-direction]').value = pilot.constraint
     eye.aspect = aspect
-    eye.position.copy(p)
     view.look.apply(eye, pilot.orientation, rear)
+    followEye(eye, p, following ? settings.followDistance : 0)
     orientation.copy(pilot.orientation)
     eye.updateProjectionMatrix()
     eye.updateMatrixWorld()
+    if (following) {
+      const d = settings.followDistance
+      const q = p
+        .clone()
+        .addScaledVector(pilot.forward(), d * 0.7)
+        .project(eye)
+      const x = (q.x * root.clientWidth) / 2,
+        y = ((q.y + 0.24) * root.clientHeight) / 2
+      const line = tip.firstElementChild
+      line.hidden = q.z > 1 || q.z < -1 || Math.hypot(x, y) < 4
+      line.style.width = Math.min(90, Math.hypot(x, y)) + 'px'
+      line.style.transform = 'rotate(' + Math.atan2(-y, x) + 'rad)'
+      ray.set(eye.position, p.clone().sub(eye.position).normalize())
+      ray.far = eye.position.distanceTo(p) - 0.001
+      const blocked = ray
+        .intersectObjects(meshes, false)
+        .some((h) => h.object.visible && !h.object.material.wireframe)
+      tip.classList.toggle('blocked', blocked)
+      tip.dataset.label =
+        (blocked ? '锚点被遮挡 · ' : '') + Math.round(d) + ' mm'
+    }
     marker.hidden = true
     if (nearest) {
       const q = nearest.clone().project(eye)
@@ -851,10 +908,10 @@ export function flightView({
         marker.hidden = false
         marker.style.left = (1 + q.x) * 50 + '%'
         marker.style.top = (1 - q.y) * 50 + '%'
-        ray.set(p, nearest.clone().sub(p).normalize())
-        ray.far = p.distanceTo(nearest) - 0.001
+        ray.set(eye.position, nearest.clone().sub(eye.position).normalize())
+        ray.far = eye.position.distanceTo(nearest) - 0.001
         const hidden = ray.intersectObjects(meshes, false).length > 0
-        state = hidden ? '被遮挡' : '视野内'
+        if (nearest.distanceTo(p) >= 1e-6) state = hidden ? '被遮挡' : '视野内'
         marker.classList.toggle('occluded', hidden)
       }
       info.querySelector('small').textContent = state

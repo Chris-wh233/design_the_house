@@ -770,9 +770,9 @@ export function studio(app, edit) {
         B(
           'flight',
           'Eye',
-          '第一人称绘制',
+          '锚点驾驶',
           'line wide',
-          '确认起点后进入第一人称绘制',
+          '确认起点后进入锚点驾驶',
           !stroke.active,
         ) +
         '<div class="tip" data-stroke></div><label>轨迹处理<select data-key="smooth">' +
