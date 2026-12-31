@@ -24,6 +24,8 @@ const sources = [
   'tests/stress.mjs',
   'tests/check-glb.mjs',
   'studio.js',
+  'studio/erase.js',
+  'tests/erase.test.mjs',
   'studio/anchor.js',
   'studio/snap.js',
   'studio/curves.js',
