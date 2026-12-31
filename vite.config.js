@@ -28,6 +28,7 @@ const sources = [
   'studio/marquee.js',
   'tests/erase_browser.py',
   'tests/erase.test.mjs',
+  'tests/erase-stress.mjs',
   'studio/anchor.js',
   'studio/snap.js',
   'studio/curves.js',

@@ -98,8 +98,9 @@ function save() {
     toast('浏览器存储空间不足，请导出项目备份')
   }
   head()
+  return saved
 }
-function commit(fn, struct = false) {
+function commit(fn, struct = false, requireSave = false) {
   let before = JSON.stringify(d)
   try {
     fn()
@@ -132,6 +133,12 @@ function commit(fn, struct = false) {
     return false
   }
   if (before !== after) {
+    // Destructive batch edits must persist before consuming either history stack.
+    if (requireSave && !save()) {
+      d = JSON.parse(before)
+      toast('未能保存，已取消框选删除')
+      return false
+    }
     undo.push({ before, mode })
     // Limit retained snapshots for large sweep projects.
     let size = 0
@@ -143,7 +150,7 @@ function commit(fn, struct = false) {
       }
     }
     redo.length = 0
-    save()
+    if (!requireSave) save()
   }
   history()
   return true

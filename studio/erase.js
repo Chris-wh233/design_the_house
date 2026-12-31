@@ -210,3 +210,45 @@ export function contained(units, { left, right, top, bottom }) {
       u.bottom < bottom - eps,
   )
 }
+
+// Prepare an isolated replacement. Only orphan points touched by the deletion
+// are removed; unrelated standalone points and surviving junctions stay put.
+export function eraseDraft(m, selected) {
+  const next = structuredClone(m)
+  const drop = { edges: new Set(), faces: new Set(), curves: new Set() }
+  const points = new Set()
+  for (const u of selected) {
+    for (const i of u.points) points.add(i)
+    for (const kind of Object.keys(drop))
+      for (const i of u[kind]) drop[kind].add(i)
+  }
+  for (const kind of Object.keys(drop)) {
+    if (next[kind]) next[kind] = next[kind].filter((_, i) => !drop[kind].has(i))
+  }
+  for (const edge of next.edges) for (const i of edge) points.delete(i)
+  for (const c of next.curves ?? []) {
+    points.delete(c.start)
+    points.delete(c.end)
+  }
+  for (const face of next.faces) for (const i of face.ids) points.delete(i)
+  const map = new Map()
+  next.points = next.points.filter((p, i) => {
+    if (points.has(i)) return false
+    map.set(i, map.size)
+    return true
+  })
+  function remap(i) {
+    if (!map.has(i)) throw Error('Missing retained vertex')
+    return map.get(i)
+  }
+  next.edges = next.edges.map((edge) => edge.map(remap))
+  for (const c of next.curves ?? []) {
+    c.start = remap(c.start)
+    c.end = remap(c.end)
+  }
+  for (const face of next.faces) {
+    face.ids = face.ids.map(remap)
+    if (face.corners) face.corners = face.corners.map(remap)
+  }
+  return next
+}

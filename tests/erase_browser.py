@@ -28,6 +28,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(30000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console',lambda m: errors.append(m.text[:150]) if m.type=='error' and 'Shader' in m.text else None)
     page.add_init_script("""window.writes=0
         const set=Storage.prototype.setItem
         Storage.prototype.setItem=function(...args){
@@ -80,4 +81,39 @@ with sync_playwright() as pw:
     page.locator('.erase-layer').wait_for(state='detached')
     assert state()==before
     print('Preview, resize, cancel OK')
+    select()
+    page.locator('[data-erase]').click()
+    assert state()[0]==before[0]+1 and not data()['draft']['points']
+    kb.press('Control+z')
+    assert state()[1]==before[1]
+    kb.press('Control+y')
+    assert not data()['draft']['edges']
+    kb.press('Control+z')
+    select()
+    kb.press('Delete')
+    assert not data()['draft']['points']
+    page.reload()
+    assert not data()['draft']['points']
+    print('One write, undo, redo, Delete, reload OK')
+    page.evaluate("s=>localStorage.setItem('roomdraft.v1',JSON.stringify(s))",sample)
+    page.reload()
+    click('studio')
+    click('confirm:studio')
+    select()
+    old=state()
+    page.evaluate("() => {Storage.prototype.setItem=()=>{throw new Error('full')}}")
+    kb.press('Delete')
+    assert old==state() and not errors,errors
+    select()
+    kb.press('Escape')
+    click("freehand")
+    mouse.click(x,y)
+    kb.press("Enter")
+    kb.press("d")
+    status=page.locator("[data-stroke]").inner_text()
+    click("eraseBox")
+    assert not page.locator(".erase-layer").count()
+    assert page.locator("[data-stroke]").inner_text()==status and "采样点" in status
+    assert old==state() and not errors,errors
+    print('Storage rollback OK')
     browser.close()

@@ -1,3 +1,4 @@
+import { eraseDraft } from './studio/erase.js'
 import { marquee } from './studio/marquee.js'
 import { Controls, configure } from './studio/bindings.js'
 import { ruler } from './ruler.js'
@@ -1405,12 +1406,36 @@ export function studio(app, edit) {
       if (quick) quick.visible = false
       if (guide) guide.visible = false
       helpers.visible = handle.visible = false
-      eraseSession = marquee(s, m(), () => {
-        eraseSession = null
-        if (quick) quick.visible = true
-        preview()
-        focusCanvas()
-      })
+      const draft = m()
+      eraseSession = marquee(
+        s,
+        draft,
+        () => {
+          eraseSession = null
+          if (quick) quick.visible = true
+          preview()
+          focusCanvas()
+        },
+        (batch) => {
+          if (m() !== draft) return
+          const ok = app.commit(
+            () => {
+              app.d.draft = eraseDraft(draft, batch)
+            },
+            false,
+            true,
+          )
+          if (ok) {
+            selected = vertex = editing = null
+            cursor.snapTarget = null
+            choice = method = 0
+            overlay.updateFields()
+          }
+          // A failed transaction can restore a snapshot with new object identities.
+          redraw()
+          focusCanvas()
+        },
+      )
       return
     }
     if (k === 'measure') {

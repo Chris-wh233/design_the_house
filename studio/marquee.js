@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { indexErase, contained } from './erase.js'
 
-function highlight(world, units) {
+function highlight(world, units, cam, rect) {
   const group = new T.Group()
   const style = { color: 0xe32232, transparent: true, depthWrite: false }
   const buffers = []
@@ -28,17 +28,41 @@ function highlight(world, units) {
   const lines = buffer(n),
     dots = buffer(p),
     faces = buffer(f)
-  // Dash length in screen pixels, independent of zoom and depth.
+  // Cache distances in CSS pixels. Continue the dash pattern across the
+  // sampled segments of a curve, including short spans.
+  const distances = new T.BufferAttribute(new Float32Array(n), 1).setUsage(
+    T.DynamicDrawUsage,
+  )
+  lines.setAttribute('lineDistance', distances)
+  const tmp = new T.Vector3()
+  for (const u of units) {
+    u.distances = u.paths.map((path) => {
+      const values = new Float32Array(path.length)
+      let x, y
+      for (let i = 0; i < path.length; i++) {
+        tmp.copy(path[i]).project(cam)
+        if (i)
+          values[i] =
+            values[i - 1] +
+            Math.hypot(
+              ((tmp.x - x) * rect.width) / 2,
+              ((tmp.y - y) * rect.height) / 2,
+            )
+        x = tmp.x
+        y = tmp.y
+      }
+      return values
+    })
+  }
   const hidden = new T.LineSegments(
     lines,
-    new T.LineBasicMaterial({ ...style, depthFunc: T.GreaterDepth }),
+    new T.LineDashedMaterial({
+      ...style,
+      depthFunc: T.GreaterDepth,
+      dashSize: 5,
+      gapSize: 3,
+    }),
   )
-  hidden.material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <clipping_planes_fragment>',
-      '#include <clipping_planes_fragment>\n if(mod(gl_FragCoord.x + gl_FragCoord.y, 9.) > 5. && mod(gl_FragCoord.x - gl_FragCoord.y, 9.) > 2.) discard;',
-    )
-  }
   group.add(
     new T.Mesh(
       faces,
@@ -72,8 +96,10 @@ function highlight(world, units) {
         b = 0,
         c = 0
       for (const u of selected) {
-        for (const path of u.paths)
+        for (const [k, path] of u.paths.entries())
           for (let i = 1; i < path.length; i++) {
+            distances.setX(a, u.distances[k][i - 1])
+            distances.setX(a + 1, u.distances[k][i])
             lines.attributes.position.setXYZ(
               a++,
               path[i - 1].x,
@@ -93,6 +119,7 @@ function highlight(world, units) {
           for (const v of face)
             faces.attributes.position.setXYZ(c++, v.x, v.y, v.z)
       }
+      distances.needsUpdate = true
       ;[a, b, c].forEach((count, i) => {
         const geo = buffers[i]
         geo.setDrawRange(0, count)
@@ -106,17 +133,18 @@ function highlight(world, units) {
     },
   }
 }
-export function marquee(s, m, done) {
+export function marquee(s, m, done, remove) {
   const { canvas, cam, world, ctrl } = s
   const rect = canvas.getBoundingClientRect()
   const units = indexErase(m, cam, rect.width, rect.height)
-  const overlay = highlight(world, units)
+  const overlay = highlight(world, units, cam, rect)
   const dialog = document.querySelector('dialog')
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
   dialog.classList.add('erase-layer')
   dialog.setAttribute('aria-label', '框选擦除')
-  dialog.innerHTML = `<section class="erase-bar"><strong>框选擦除</strong><output>已选 0</output><button>取消</button></section>
+  dialog.innerHTML = `<section class="erase-bar"><strong>框选擦除</strong><output>已选 0</output><button autofocus>取消</button><button class="danger line" data-erase disabled>删除</button></section>
  <div class="erase-field"><div class="erase-box" hidden>${handles.map((h) => '<i data-grip="' + h + '"></i>').join('')}</div></div>`
+  const erase = dialog.querySelector('[data-erase]')
   const field = dialog.querySelector('.erase-field'),
     box = field.firstElementChild,
     output = dialog.querySelector('output')
@@ -165,6 +193,7 @@ export function marquee(s, m, done) {
       hits.every((u, i) => u === selected[i])
     )
       return
+    erase.disabled = !hits.length
     selected = hits
     overlay.update(hits)
     const count = [0, 0, 0]
@@ -228,6 +257,8 @@ export function marquee(s, m, done) {
       area,
       handle: e.target.dataset.grip || (e.target === box ? 'move' : 'se'),
     }
+    e.preventDefault()
+    dialog.focus({ preventScroll: true })
     field.setPointerCapture(e.pointerId)
     move(e)
   })
@@ -236,6 +267,8 @@ export function marquee(s, m, done) {
     if (drag?.id === e.pointerId) {
       move(e)
       drag = null
+      cancelAnimationFrame(raf)
+      render()
     }
   })
   on(field, 'pointercancel', close)
@@ -254,7 +287,27 @@ export function marquee(s, m, done) {
     e.preventDefault()
     close()
   })
+  function confirm() {
+    if (drag || closed || !selected.length || raf) return
+    const current = canvas.getBoundingClientRect()
+    if (current.width !== rect.width || current.height !== rect.height)
+      return close()
+    const batch = selected
+    close()
+    remove(batch)
+  }
+  on(erase, 'click', confirm)
   on(dialog, 'keydown', (e) => {
+    if (
+      e.key === 'Delete' &&
+      !e.repeat &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey
+    ) {
+      e.preventDefault()
+      confirm()
+    }
     e.stopPropagation()
     if (e.key === 'Escape') {
       e.preventDefault()
