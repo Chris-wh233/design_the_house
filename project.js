@@ -1,3 +1,4 @@
+import { finishes, settings } from './presentation.js'
 import { base, fits, length, roomsFor, sample } from './geometry.js'
 import { validParts } from './studio/parts.js'
 import { validCurves } from './studio/curves.js'
@@ -114,15 +115,64 @@ export function read(v) {
       ),
     )
   }
-  v.items.forEach((i) =>
-    ensure(
-      v.assets.some((a) => a.id === i.asset) &&
-        coords(i.pos, 3) &&
-        Number.isFinite(i.angle) &&
-        (i.scale === undefined ||
-          (Number.isFinite(i.scale) && i.scale >= 0.01 && i.scale <= 10)) &&
-        /^[a-z0-9]+$/.test(i.id),
-    ),
-  )
+  const color = (value) =>
+    typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value)
+  const range = (x, max) =>
+    x === undefined || (Number.isFinite(x) && x >= 0 && x <= max)
+  const models = new Set(v.assets.map((a) => a.id))
+  function layout(data) {
+    ensure(Array.isArray(data.items))
+    if (data.style !== undefined) {
+      const s = data.style
+      ensure(
+        s &&
+          typeof s === 'object' &&
+          !Array.isArray(s) &&
+          (s.preset === undefined ||
+            (typeof s.preset === 'string' &&
+              Object.hasOwn(settings, s.preset))) &&
+          [undefined, 'auto', 'wood', 'tile', 'plain'].includes(s.floor) &&
+          [s.wall, s.ground, s.background].every(
+            (x) => x === undefined || color(x),
+          ) &&
+          range(s.fill, 6) &&
+          range(s.key, 8) &&
+          (s.shadows === undefined || typeof s.shadows === 'boolean'),
+      )
+    }
+    data.items.forEach((i) =>
+      ensure(
+        models.has(i.asset) &&
+          (i.finish === undefined ||
+            (typeof i.finish === 'string' &&
+              Object.hasOwn(finishes, i.finish))) &&
+          (i.tint === undefined || color(i.tint)) &&
+          coords(i.pos, 3) &&
+          Number.isFinite(i.angle) &&
+          (i.scale === undefined ||
+            (Number.isFinite(i.scale) && i.scale >= 0.01 && i.scale <= 10)) &&
+          /^[a-z0-9]+$/.test(i.id),
+      ),
+    )
+  }
+  for (const scene of v.freeScene === undefined ? [v] : [v, v.freeScene]) {
+    layout(scene)
+    if (scene.compare !== undefined) layout(scene.compare)
+    if (scene.views !== undefined)
+      ensure(
+        Array.isArray(scene.views) &&
+          scene.views.length <= 8 &&
+          scene.views.every(
+            (p) =>
+              p &&
+              coords(p.position, 3) &&
+              coords(p.target, 3) &&
+              Number.isFinite(p.yaw) &&
+              Number.isFinite(p.pitch) &&
+              typeof p.walk === 'boolean' &&
+              typeof p.cut === 'boolean',
+          ),
+      )
+  }
   return v
 }

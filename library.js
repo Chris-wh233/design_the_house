@@ -135,7 +135,14 @@ export function library(app, footer, source = null) {
           }
         }
         if (op === 'remove') {
-          const count = d.items.filter((t) => t.asset === a.id).length
+          const count = [
+            d.items,
+            d.compare?.items,
+            d.freeScene?.items,
+            d.freeScene?.compare?.items,
+          ]
+            .flatMap((items) => items ?? [])
+            .filter((t) => t.asset === a.id).length
           if (a.trashed && count)
             return toast('仍有摆放引用，只能保留或恢复该作品')
           modal(

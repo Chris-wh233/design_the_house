@@ -81,6 +81,8 @@ export function scene(studio = false) {
     return ray
   }
   let s = {
+    renderer,
+    sun,
     world,
     cam,
     ctrl,
@@ -110,6 +112,7 @@ export function scene(studio = false) {
       ctrl.dispose()
       ro.disconnect()
       dispose(world)
+      sun.shadow.dispose()
       renderer.dispose()
       canvas.remove()
     },

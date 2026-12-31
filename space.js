@@ -1,3 +1,14 @@
+import {
+  decorate,
+  lighting,
+  wallFit,
+  clearance,
+  swap,
+  surfacePanel,
+  lightPanel,
+  capture,
+  exportScene,
+} from './presentation.js'
 import * as T from 'three'
 import { frameBox, scene, dispose, unavailable } from './scene.js'
 import { V, centred } from './model.js'
@@ -17,7 +28,15 @@ import {
   bottom,
   toast,
 } from './ui.js'
-function material(tile) {
+function material(tile, style = {}) {
+  if (style.floor === 'plain')
+    return new T.MeshStandardMaterial({
+      color: style.ground ?? '#eeeae2',
+      roughness: 0.94,
+      side: T.DoubleSide,
+    })
+  if (style.floor === 'wood' || style.floor === 'tile')
+    tile = style.floor === 'tile'
   let c = document.createElement('canvas')
   c.width = c.height = 512
   let g = c.getContext('2d')
@@ -52,6 +71,7 @@ function material(tile) {
   map.anisotropy = 4
   return new T.MeshStandardMaterial({
     map,
+    color: style.ground ?? '#ffffff',
     roughness: 0.86,
     side: T.DoubleSide,
   })
@@ -97,7 +117,10 @@ export function house(d, rs) {
     shape.holes = r.holes.map((ps) => new T.Path(path(ps)))
     let geo = new T.ShapeGeometry(shape)
     geo.rotateX(-Math.PI / 2)
-    let f = new T.Mesh(geo, material(/卫|厨房|阳台|浴/.test(r.meta.name))),
+    let f = new T.Mesh(
+        geo,
+        material(/卫|厨房|阳台|浴/.test(r.meta.name), d.style),
+      ),
       c = new T.Mesh(
         geo,
         new T.MeshStandardMaterial({ color: 0xfdfbf8, side: T.DoubleSide }),
@@ -108,7 +131,7 @@ export function house(d, rs) {
     ceil.push(c)
   }
   let wallMat = new T.MeshStandardMaterial({
-      color: 0xf5f3ed,
+      color: d.style?.wall ?? 0xf5f3ed,
       roughness: 0.95,
     }),
     capMat = new T.MeshStandardMaterial({ color: 0x66747a })
@@ -242,8 +265,15 @@ export function space(app, arg) {
     angle = 0,
     scale = 1,
     guide
-  const d = () => app.d,
-    asset = (id) => d().assets.find((a) => a.id === id),
+  const free = arg === 'free'
+  if (free) {
+    ctrl.maxPolarAngle = Math.PI - 0.03
+    ctrl.minDistance = 30
+    cam.near = 1
+  }
+  const d = () => (free ? (app.d.freeScene ?? { items: [] }) : app.d),
+    writable = () => (free ? (app.d.freeScene ??= { items: [] }) : app.d),
+    asset = (id) => app.d.assets.find((a) => a.id === id),
     item = () => d().items.find((i) => i.id === sel)
   let backdrop = new T.GridHelper(120000, 120, 0xced8da, 0xd1dbdc)
   backdrop.position.y = -25
@@ -260,10 +290,27 @@ export function space(app, arg) {
           g.position.toArray(),
           g.rotation.y,
           size.toArray(),
-          d().height,
+          free ? Infinity : d().height,
           structure.pieces,
         )
       : ''
+    const current = objs.indexOf(g)
+    const sizeBox = new T.Box3(
+      new T.Vector3(-size.x / 2, 0, -size.z / 2),
+      new T.Vector3(size.x / 2, size.y, size.z / 2),
+    )
+      .applyMatrix4(new T.Matrix4().makeRotationY(g.rotation.y))
+      .translate(g.position)
+    const gap = clearance(
+      sizeBox,
+      boxes,
+      boxes[current >= 0 ? current : d().items.findIndex((i) => i.id === sel)],
+    )
+    const wall = free
+      ? Infinity
+      : Math.min(
+          ...app.d.walls.map((w) => nearest(w, [g.position.x, g.position.z]).d),
+        )
     const label =
       '宽 ' +
       Number(size.x.toFixed(2)) +
@@ -272,6 +319,10 @@ export function space(app, arg) {
       ' · 高 ' +
       Number(size.y.toFixed(2)) +
       ' mm' +
+      (Number.isFinite(gap) ? ' · 物间约 ' + Math.round(gap) + ' mm' : '') +
+      (Number.isFinite(wall)
+        ? ' · 中心距墙轴 ' + Math.round(wall) + ' mm'
+        : '') +
       (warning ? ' ｜ ' + warning : '')
     if (badge.textContent !== label) badge.textContent = label
     badge.classList.toggle('warn', !!warning)
@@ -285,12 +336,40 @@ export function space(app, arg) {
   }
   function refresh() {
     if (structure) dispose(structure.root)
-    structure = house(d(), app.rs)
+    const style = d().style ?? {}
+    structure = free ? house({ walls: [] }, []) : house(d(), app.rs)
+    if (free) {
+      const floor = new T.Mesh(
+        new T.PlaneGeometry(200000, 200000),
+        style.floor && style.floor !== 'auto' && style.floor !== 'plain'
+          ? material(false, style)
+          : new T.MeshStandardMaterial({
+              color: style.ground ?? 0xe3e9e8,
+              roughness: 0.98,
+            }),
+      )
+      const uv = floor.geometry.attributes.uv
+      for (let i = 0; i < uv.count; i++)
+        uv.setXY(i, uv.getX(i) * 200000, uv.getY(i) * 200000)
+      floor.rotation.x = -Math.PI / 2
+      floor.position.y = -0.5
+      structure.floor.push(floor)
+      structure.root.add(floor)
+    }
+    structure.root.traverse((o) => {
+      if (o.isMesh) {
+        o.receiveShadow = true
+        o.castShadow =
+          !structure.ceil.includes(o) && !structure.floor.includes(o)
+      }
+    })
     world.add(structure.root)
     for (let g of objs) dispose(g)
+    let lamps = 0
     objs = d().items.map((i) => {
       const g = centred(asset(i.asset))
       dimensions(g)
+      decorate(g, i, i.finish !== 'lamp' || lamps++ < 4)
       g.scale.setScalar(i.scale ?? 1)
       g.position.set(...i.pos)
       g.rotation.y = (i.angle * Math.PI) / 180
@@ -299,8 +378,20 @@ export function space(app, arg) {
       return g
     })
     boxes = objs.map((g) => new T.Box3().setFromObject(g))
+    lighting(s, style, sceneBox())
     highlight()
     visibility()
+  }
+  function sceneBox() {
+    if (!free) return new T.Box3().setFromObject(structure.root)
+    const box = new T.Box3()
+    for (const b of boxes) box.union(b)
+    return box.isEmpty()
+      ? new T.Box3(
+          new T.Vector3(-1700, 0, -1700),
+          new T.Vector3(1700, 800, 1700),
+        )
+      : box
   }
   function highlight() {
     if (guide) dispose(guide)
@@ -315,7 +406,7 @@ export function space(app, arg) {
   function visibility() {
     structure.ceil.forEach((c) => (c.visible = walk))
     structure.walls.forEach((o) => (o.scale.y = walk || !cut ? 1 : 0.27))
-    backdrop.visible = !walk
+    backdrop.visible = !walk && !free
     ctrl.enabled = !walk
     cam.fov = walk ? 73 : 43
     cam.updateProjectionMatrix()
@@ -331,20 +422,12 @@ export function space(app, arg) {
     const w = canvas.clientWidth,
       h = canvas.clientHeight
     cam.up.set(0, 1, 0)
-    frameBox(
-      cam,
-      ctrl,
-      new T.Box3().setFromObject(structure.root),
-      new T.Vector3(0.3, 1.47, 1.07),
-      w,
-      h,
-      [
-        Math.min(w * 0.22, 108),
-        24,
-        Math.min(h * 0.2, 88),
-        Math.min(h * 0.2, 88),
-      ],
-    )
+    frameBox(cam, ctrl, sceneBox(), new T.Vector3(0.3, 1.47, 1.07), w, h, [
+      Math.min(w * 0.22, 108),
+      24,
+      Math.min(h * 0.2, 88),
+      Math.min(h * 0.2, 88),
+    ])
   }
   const viewport = new ResizeObserver(() => {
     if (autoFrame && !walk) frameOverview()
@@ -357,6 +440,16 @@ export function space(app, arg) {
     frameOverview()
   }
   function enter(i = 0) {
+    if (free) {
+      const c = sceneBox().getCenter(new T.Vector3())
+      const delta = cam.position.clone().sub(c)
+      yaw = Math.atan2(delta.x, delta.z)
+      pitch = -Math.atan2(delta.y, Math.hypot(delta.x, delta.z))
+      walk = true
+      visibility()
+      look()
+      return
+    }
     const r = app.rs[i] || app.rs[0]
     const entry = walkEntry(d(), app.rs, r, boxes)
     if (!entry) {
@@ -379,9 +472,9 @@ export function space(app, arg) {
     field('scale', '等比例缩放', value * 100, 1, 1000, 1, '%')
   function menu() {
     let v = item(),
-      list = d().assets.filter((a) => !a.trashed && a.faces.length)
+      list = app.d.assets.filter((a) => !a.trashed && a.faces.length)
     $('#top').innerHTML = controls(
-      `<div class="float end">${B('cut', 'Layers', cut ? '完整墙高' : '低墙视图', cut ? 'on' : '', '切换墙高', walk)}</div>`,
+      `<div class="float end">${free ? '' : B('cut', 'Layers', cut ? '完整墙高' : '低墙视图', cut ? 'on' : '', '切换墙高', walk)}${B('lights', null, '环境')}${B('photo', 'Download', '截图')}</div>`,
     )
     $('#tools').innerHTML = rail(
       [
@@ -395,10 +488,60 @@ export function space(app, arg) {
     )
     $('#foot').innerHTML = walk ? '' : bottom()
     let html = `<h2>${walk ? '室内漫游' : '三维空间'}<small>${app.rs.length} 个空间</small></h2>${B(walk ? 'overview' : 'walk', walk ? 'Box' : 'Footprints', walk ? '返回总览' : '进入漫游', 'line wide')}${section('进入房间')}${rows(app.rs, 'visit')}<hr>${B('library', 'Warehouse', `作品库 · ${list.length} 件`, 'line wide')}`
+    if (free)
+      html = `<h2>自由场景<small>${objs.length} 件</small></h2>${B(walk ? 'overview' : 'walk', null, walk ? '返回总览' : '自由漫游', 'line wide')}${B('library', 'Warehouse', '摆放作品', 'primary wide')}`
+    if (!held && !v && !showStore) {
+      html += free
+        ? app.rs.length
+          ? B('homeScene', null, '切换至住宅', 'line wide')
+          : B('plan', null, '绘制住宅户型', 'line wide')
+        : B('freeScene', null, '切换至自由场景', 'line wide')
+      html +=
+        section('视角与对照') +
+        pair(
+          B('saveView', null, '保存视角', 'line'),
+          B(
+            'compare',
+            null,
+            d().compare
+              ? d().variant === 'B'
+                ? '切换至 A'
+                : '切换至 B'
+              : '保留当前方案',
+            'line',
+          ),
+        )
+      if (d().compare)
+        html += B('endCompare', null, '仅保留当前方案', 'line wide')
+      html += (d().views ?? [])
+        .map((_, i) =>
+          pair(
+            B('recall:' + i, null, '视角 ' + (i + 1), 'line'),
+            B('dropView:' + i, null, '移除', 'line'),
+          ),
+        )
+        .join('')
+      html += B('sceneGlb', 'Download', '导出场景 GLB', 'line wide')
+      if (objs.length)
+        html +=
+          section('已摆放') +
+          d()
+            .items.map((o, j) =>
+              B('selectItem:' + j, null, esc(asset(o.asset).name), 'line wide'),
+            )
+            .join('')
+    }
     if (showStore || held)
       html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>作品库<small>${list.length} 件</small></h2>${B('manage', null, '管理、搜索与线稿', 'line wide')}${held ? `<div class="tip">正在摆放 ${esc(held.name)}${scaleField(scale)}${pair(B('turn', 'RotateCw', '旋转', 'line'), B('cancel', 'X', '取消', 'line'))}</div>` : ''}${list.map((a) => `<div class="row"><b style="background:${a.faces[0]?.color || '#ccc'}">${icon('Box')}</b><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '', '', '编辑副本')}${B('place:' + a.id, null, '摆放', 'line')}</small></div>`).join('') || '<p>作品库暂无作品</p>'}`
     if (v && !held)
-      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${scaleField(held ? scale : v.scale)}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('duplicate', 'Copy', '再放一个', 'line wide')}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
+      html = `${B('clear', 'ChevronLeft', '返回空间', 'back')}<h2>${esc(asset(v.asset).name)}</h2>${pair(field('x', '横向 X', v.pos[0], -100000, 100000), field('z', '纵向 Z', v.pos[2], -100000, 100000))}${pair(field('y', '离地高度', v.pos[1], 0, free ? 100000 : d().height), field('angle', '旋转角度', v.angle, -360, 360, 1, '°'))}${scaleField(held ? scale : v.scale)}${pair(B('relocate', 'Move', '移动', 'line'), B('turn', 'RotateCw', '旋转', 'line'))}${B('duplicate', 'Copy', '再放一个', 'line wide')}${B('delete', 'Trash2', '移出房间', 'line wide danger')}`
+    if (v && !held)
+      html +=
+        B('surface', null, '材质与配色', 'line wide') +
+        pair(
+          B('ground', null, '落地', 'line'),
+          free ? '' : B('wallFit', null, '贴近墙面', 'line'),
+        )
     panel(html, B('studio', 'PencilRuler', '三维工坊', 'primary wide'))
     app.history()
   }
@@ -408,9 +551,13 @@ export function space(app, arg) {
     sel = null
     highlight()
   }
+  let sourceStyle = {}
   function place(a, source = null) {
     if (preview) dispose(preview)
     held = a
+    sourceStyle = {}
+    if (source?.finish) sourceStyle.finish = source.finish
+    if (source?.tint) sourceStyle.tint = source.tint
     elevation = source?.pos[1] ?? 0
     angle = source?.angle ?? 0
     scale = source?.scale ?? 1
@@ -441,6 +588,105 @@ export function space(app, arg) {
   function action(a) {
     let [k, i] = a.split(':'),
       v = item()
+    if (k === 'lights')
+      return lightPanel(d().style ?? {}, free, (style) =>
+        update(() => (writable().style = style)),
+      )
+    if (k === 'photo') {
+      if (held) return toast('请先完成摆放')
+      return capture(s, [guide, backdrop], app.d.name)
+    }
+    if (k === 'sceneGlb')
+      return free && !objs.length
+        ? toast('请先摆放作品')
+        : exportScene(free ? null : structure.root, objs, app.d.name)
+    if (k === 'selectItem') {
+      sel = d().items[i]?.id
+      highlight()
+      return menu()
+    }
+    if (k === 'surface' && v)
+      return surfacePanel(v, (finish, tint) =>
+        update(() => {
+          v.finish = finish
+          if (tint) v.tint = tint
+          else delete v.tint
+        }),
+      )
+    if (k === 'ground' && v) return update(() => (v.pos[1] = 0))
+    if (k === 'wallFit' && v && !free) {
+      const g = objs[d().items.indexOf(v)],
+        size = g.userData.size.clone().multiplyScalar(g.scale.x)
+      const fit = wallFit(d(), v, size)
+      if (
+        !fit ||
+        !app.rs.some((r) => inRoom(r, [fit.pos[0], fit.pos[2]])) ||
+        placementWarning(
+          fit.pos,
+          (fit.angle * Math.PI) / 180,
+          size.toArray(),
+          Infinity,
+          structure.pieces,
+        )
+      )
+        return toast('附近没有可安全贴合的完整墙面')
+      return update(() => {
+        v.angle = fit.angle
+        v.pos = fit.pos
+      })
+    }
+    if (k === 'saveView') {
+      if (
+        [...cam.position.toArray(), ...ctrl.target.toArray()].some(
+          (v) => !Number.isFinite(v) || Math.abs(v) > 1e6,
+        )
+      )
+        return toast('视角超出保存范围，请重新取景')
+      if (d().views?.length >= 8) return toast('最多保留八个视角')
+      app.commit(() =>
+        (writable().views ??= []).push({
+          position: cam.position.toArray(),
+          target: ctrl.target.toArray(),
+          walk,
+          yaw,
+          pitch,
+          cut,
+        }),
+      )
+      return menu()
+    }
+    if (k === 'recall') {
+      const pose = d().views[i]
+      autoFrame = false
+      ;({ walk, yaw, pitch, cut } = pose)
+      cam.position.fromArray(pose.position)
+      ctrl.target.fromArray(pose.target)
+      visibility()
+      if (walk) look()
+      else ctrl.update()
+      return menu()
+    }
+    if (k === 'dropView') {
+      app.commit(() => d().views.splice(+i, 1))
+      return menu()
+    }
+    if (k === 'compare') {
+      autoFrame = false
+      const first = !d().compare
+      update(() => swap(writable()))
+      return toast(
+        first
+          ? '已保留 A，可编辑 B 后切换对照'
+          : '已切换布局和配色，视角保持不变',
+      )
+    }
+    if (k === 'endCompare') {
+      app.commit(() => {
+        delete d().compare
+        delete d().variant
+      })
+      return menu()
+    }
     if (k === 'turn' && held) {
       angle = (angle + 45) % 360
       preview.rotation.y = (angle * Math.PI) / 180
@@ -495,7 +741,7 @@ export function space(app, arg) {
     if (!v) return
     let pos = [...v.pos]
     if (k !== 'angle') pos['xyz'.indexOf(k)] = n
-    if (!app.rs.some((r) => inRoom(r, [pos[0], pos[2]])))
+    if (!free && !app.rs.some((r) => inRoom(r, [pos[0], pos[2]])))
       return toast('家具中心应在房间内')
     app.commit(() => {
       v.pos = pos
@@ -539,6 +785,7 @@ export function space(app, arg) {
         v = {
           id,
           asset: held.id,
+          ...sourceStyle,
           scale,
           angle,
           pos: [Math.round(p.x), elevation, Math.round(p.z)],
@@ -549,7 +796,7 @@ export function space(app, arg) {
       showStore = false
       update(() => {
         if (existing) Object.assign(existing, v)
-        else d().items.push(v)
+        else writable().items.push(v)
       })
     } else {
       sel = cast(e).intersectObjects(objs, true)[0]?.object.userData.item
@@ -571,6 +818,17 @@ export function space(app, arg) {
       pos = cam.position
     let x = pos.x + k * (a * Math.cos(yaw) + b * Math.sin(yaw)),
       z = pos.z + k * (b * Math.cos(yaw) - a * Math.sin(yaw))
+    if (free) {
+      const up =
+        +keys.has('Space') *
+        (keys.has('ShiftLeft') || keys.has('ShiftRight') ? -1 : 1)
+      pos.set(
+        clamp(x, -100000, 100000),
+        clamp(pos.y + up * k, 10, 100000),
+        clamp(z, -100000, 100000),
+      )
+      return
+    }
     if (canWalk(d(), app.rs, x, pos.z, boxes)) pos.x = x
     if (canWalk(d(), app.rs, pos.x, z, boxes)) pos.z = z
   }
@@ -583,6 +841,7 @@ export function space(app, arg) {
   reset()
   if (showStore && innerWidth <= 760) document.body.classList.add('open')
   return {
+    free,
     pauseForHelp: blur,
     get helpContext() {
       return showStore || held ? 'store' : 'space'
@@ -591,6 +850,7 @@ export function space(app, arg) {
     input,
     reset,
     key(e) {
+      if (free && walk && e.code === 'Space') e.preventDefault()
       keys.add(e.code)
       if (e.key === 'Escape') action(held ? 'cancel' : 'overview')
       if (e.code === 'KeyR') action('turn')

@@ -1371,3 +1371,9 @@ dialog.preview-form::backdrop, .view-only dialog::backdrop {background:transpare
 #catalog button:hover,#versions button:hover{background:#ebf6f4}
 #asset-name,#version,#precision {display:grid;gap:12px}
 #precision [role=alert]{color:#af402a}
+#catalog + .actions {flex-wrap:wrap;gap:6px}
+#lights,#surface {display:grid;gap:12px}
+#lights .pair {margin:0;align-items:center}
+#lights input[type=color],#surface input[type=color]{width:100%;min-height:32px}
+#lights input[type=checkbox],#surface input[type=checkbox]{width:18px;height:18px;accent-color:var(--g)}
+#surface label:has([type=checkbox]){display:flex;align-items:center}

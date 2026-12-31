@@ -167,7 +167,7 @@ function commit(fn, struct = false, requireSave = false) {
       toast('未能保存，已取消操作')
       return false
     }
-    undo.push({ before, mode })
+    undo.push({ before, mode, free: mode === 'space' && view?.free })
     // Limit retained snapshots for large sweep projects.
     let size = 0
     for (let i = undo.length - 1; i >= 0; i--) {
@@ -195,14 +195,20 @@ function history() {
 function restore(from, to) {
   if (!from.length) return
   let prev = from.pop()
-  to.push({ mode, before: JSON.stringify(d) })
+  to.push({
+    mode,
+    free: mode === 'space' && view?.free,
+    before: JSON.stringify(d),
+  })
   d = JSON.parse(prev.before)
   rs = roomsFor(d)
   save()
   const next =
-    prev.mode === 'space' && (!d.confirmed || !rs.length) ? 'plan' : prev.mode
-  if (next === mode) view.reset()
-  else go(next)
+    prev.mode === 'space' && !prev.free && (!d.confirmed || !rs.length)
+      ? 'plan'
+      : prev.mode
+  if (next === mode && !!prev.free === !!view?.free) view.reset()
+  else go(next, prev.free ? 'free' : undefined)
   history()
 }
 function head() {
@@ -218,16 +224,23 @@ function head() {
       )}</nav><div class="right">${B('help', 'CircleHelp', '', '', '使用帮助')}${B('store', 'Warehouse', '作品库', '')}${B('export', 'Download', '导出', 'line', '导出项目')}${B('sidebar', 'PanelRight', '', 'mobile', '属性面板')}</div>`
 }
 function go(next, arg) {
-  if (next === 'space' && (!d.confirmed || !rs.length)) {
+  if (next === 'space' && arg !== 'free' && (!d.confirmed || !rs.length)) {
     confirm(next, arg)
     return
   }
   view?.dispose?.()
   mode = next
   // Keep navigation per tab, outside the project and its undo stack.
-  if (window.history.state?.workshopView !== mode)
+  if (
+    window.history.state?.workshopView !== mode ||
+    !!window.history.state?.freeScene !== (arg === 'free')
+  )
     window.history.replaceState(
-      { ...window.history.state, workshopView: mode },
+      {
+        ...window.history.state,
+        workshopView: mode,
+        freeScene: arg === 'free',
+      },
       '',
     )
   for (let k of ['stage', 'top', 'tools', 'foot', 'hint', 'details', 'action'])
@@ -275,13 +288,14 @@ function startDraft(action) {
   view.action(action)
 }
 function openLibrary() {
+  if (mode === 'space' && view.free) return view.action('library')
   if (d.confirmed && rs.length) return go('space', 'store')
   manage()
 }
 function manage() {
   library(
     app,
-    `<div class="actions">${B('versions', null, '项目版本', 'line')}${B('takeAsset', null, '从 .zj 复制', 'line')}${B('examples', 'Armchair', '示例')}${rs.length ? B('houseStore', 'Box', '确认户型并摆放', 'primary') : B('plan', 'LayoutDashboard', '户型绘制', 'line')}</div>`,
+    `<div class="actions">${B('freeScene', null, '自由场景', 'line')}${B('versions', null, '项目版本', 'line')}${B('takeAsset', null, '从 .zj 复制', 'line')}${B('examples', 'Armchair', '示例')}${rs.length ? B('houseStore', 'Box', '确认户型并摆放', 'primary') : B('plan', 'LayoutDashboard', '户型绘制', 'line')}</div>`,
   )
 }
 function takeAsset() {
@@ -335,6 +349,7 @@ function action(a) {
       'redo',
       'plan',
       'space',
+      'freeScene',
       'store',
       'new',
       'useDemo',
@@ -373,6 +388,7 @@ function action(a) {
     n.height = +q('height')
     n.thick = +q('thick')
     if (a === 'rect') n.walls = rectangle(0, 0, +q('width'), +q('depth'))
+    if (d.freeScene) n.freeScene = d.freeScene
     n.assets = d.assets
     n.draft = d.draft
     dl.close()
@@ -382,13 +398,15 @@ function action(a) {
   }
   // The view picker becomes the return control without closing the dialog.
   if (dl.open && a !== 'solo') dl.close()
+  if (a === 'freeScene') return go('space', 'free')
+  if (a === 'homeScene') return d.confirmed ? go('space') : confirm('space')
   if (['plan', 'space', 'studio'].includes(a)) {
     if (a === mode) return
-    if (a === 'space' && !d.confirmed) {
-      if (!rs.length) return toast('请先画出闭合户型')
+    if (a === 'space' && (!d.confirmed || !rs.length)) {
+      if (!rs.length) return go('space', 'free')
       return modal(
         '确认当前户型',
-        `<p>已识别 ${rs.length} 个空间。将按图纸尺寸生成三维空房，之后仍可返回修改。</p>${B('confirm:' + a, 'Check', '确认户型', 'primary wide')}`,
+        `<p>已识别 ${rs.length} 个空间。将按图纸尺寸生成三维空房，之后仍可返回修改。</p>${B('freeScene', null, '进入自由场景', 'line wide')}${B('confirm:' + a, 'Check', '确认户型', 'primary wide')}`,
       )
     }
     go(a)
@@ -456,6 +474,7 @@ function action(a) {
     case 'useDemo':
       return replace({
         ...sample(),
+        ...(d.freeScene ? { freeScene: d.freeScene } : {}),
         name: d.name === base().name ? '向阳居' : d.name,
         assets: d.assets,
         draft: d.draft,
@@ -568,11 +587,13 @@ document.addEventListener('keydown', (e) => {
 initialize()
 const previous = window.history.state?.workshopView
 go(
-  previous === 'space' && d.confirmed && rs.length
+  previous === 'space' &&
+    (window.history.state?.freeScene || (d.confirmed && rs.length))
     ? 'space'
     : previous === 'studio' || (previous !== 'plan' && !d.walls.length)
       ? 'studio'
       : 'plan',
+  previous === 'space' && window.history.state?.freeScene ? 'free' : undefined,
 )
 
 // A single writer owns this origin's project. Also compare the exact previous
