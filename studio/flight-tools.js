@@ -17,7 +17,7 @@ export const flightPanels = `
 <label>前进距离 mm<input data-length type="text" maxlength="100" placeholder="如 1200/3"></label>
 <button data-cmd="go">前进</button>
 ${field('yaw', '偏航 °', -360, 360)}${field('pitch', '俯仰 °', -90, 90)}
-<button data-cmd="orient">转向</button><button data-cmd="level">水平 H</button><button data-cmd="reset">初始方向 ⇧H</button>
+<button data-cmd="orient">转向</button><button data-cmd="level">水平</button><button data-cmd="reset">初始方向</button>
 </div>
 <div data-sheet="target" hidden>
 <div class="fp-row"><label>目标<select data-kind>
@@ -25,12 +25,12 @@ ${field('yaw', '偏航 °', -360, 360)}${field('pitch', '俯仰 °', -90, 90)}
 <option value="nearest">空间最近点</option><option value="start">本笔起点</option><option value="xyz">指定坐标</option>
 </select></label>
 <label>锁定后<select data-brake><option value="slow">减速并停靠</option><option value="stop">精确停靠</option><option value="free">自由穿越</option></select></label>
-<button data-cmd="lock">锁定 F</button><button data-cmd="unlock">解除锁定</button></div>
+<button data-cmd="lock">锁定</button><button data-cmd="unlock">解除锁定</button></div>
 <div data-target-fields class="fp-row" hidden>${['X', 'Y', 'Z'].map((k) => field(k, k + ' mm', -60000, 60000)).join('')}</div>
 </div>
 <div class="fp-row" data-sheet="track" hidden>
-<button data-cmd="mark">检查点 K</button><button data-cmd="remove">移除 ⇧K</button>
-<button data-cmd="jump">回到上一点 ⇧U</button><button data-cmd="restore">恢复 I</button>
+<button data-cmd="mark">检查点</button><button data-cmd="remove">移除</button>
+<button data-cmd="jump">回到上一点</button><button data-cmd="restore">恢复</button>
 <label><input data-restore type="checkbox">回到检查点时恢复朝向</label>
 </div>`
 
@@ -167,8 +167,7 @@ export function flightTools({
       mat.depthWrite = mode === 1 ? false : depthWrite
       mat.needsUpdate = true
     }
-    el('[data-cmd=display]').textContent =
-      ['正常', '半透明', '线框'][mode] + ' M'
+    el('[data-cmd=display]').textContent = ['正常', '半透明', '线框'][mode]
   }
   let style = 0,
     prediction = null,

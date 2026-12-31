@@ -109,10 +109,6 @@ export function plan(app) {
     $('#tools').innerHTML = rail(tools, mode)
     $('#top').innerHTML =
       `<div class="float">${B('new', 'FilePlus2', '新建')}</div>${controls()}<div class="float end">${B('grid', 'Grid3x3', '', grid ? 'on' : '', '显示网格')}${B('snap', 'Magnet', '', snap ? 'on' : '', '自动吸附')}${B('measure', 'Ruler', '量距', mode === 'measure' ? 'on' : '', '两点量距')}${B('dims', 'MoveHorizontal', '', dims ? 'on' : '', '尺寸标注')}</div>`
-    $('#hint').innerHTML =
-      mode === 'select'
-        ? ''
-        : `<div class="float">${{ measure: '点两处量距 · Esc 退出', box: '按住左键拖出矩形房间', wall: '依次点击连接墙体 · Esc 结束', door: '在墙上点击放置门洞', window: '在墙上点击放置窗洞', hand: '拖动平移画布', erase: '点击墙体或门窗以移除' }[mode]}</div>`
     stage.style.cursor =
       mode === 'select' ? 'default' : mode === 'hand' ? 'grab' : 'crosshair'
     app.history()
@@ -129,7 +125,7 @@ export function plan(app) {
  <div class="stats"><div><small>总面积</small><strong>${total.toFixed(2)} <em>m²</em></strong></div><div><small>房间数量</small><strong>${rs.length} <em>间</em></strong></div></div>
  ${section('建筑参数')}${pair(field('height', '层高', d.height, 2200, 8000), field('thick', '墙厚', d.thick, 50, 600))}
  <hr>${section('房间列表', `<small>${rs.length} 个空间</small>`)}
- ${rows(rs) || '<p>选择左侧「房间」拖出矩形，或用「画墙」围出一个闭合区域。</p>'}`
+ ${rows(rs) || '<p>暂无闭合房间</p>'}`
     if (r)
       html =
         back +
@@ -138,8 +134,8 @@ export function plan(app) {
       html =
         back +
         (h
-          ? `<h2>${h.type === 'door' ? '门洞' : '窗洞'}属性</h2>${pair(field('width', '宽度', h.w, 200, length(w) - 60), field('pos', '距墙起点', h.x, 0, length(w)))}${h.type === 'door' ? pair(B('flip', 'FlipVertical', '开向', 'line'), h.w > 1700 ? '' : B('reverse', 'FlipHorizontal', '铰链', 'line')) : ''}<p>沿墙拖动可更改位置。三维空间会保留实际开口。</p>`
-          : `<h2>墙体属性</h2>${field('length', '墙体长度', length(w), 200, 80000)}${pair(field('height', '层高', d.height, 2200, 8000), field('thick', '墙厚', d.thick, 50, 600))}<p>拖动圆点调整端点，拖动墙身可平移。修改长度时保留起点。墙厚与层高应用于整个户型。</p>`) +
+          ? `<h2>${h.type === 'door' ? '门洞' : '窗洞'}属性</h2>${pair(field('width', '宽度', h.w, 200, length(w) - 60), field('pos', '距墙起点', h.x, 0, length(w)))}${h.type === 'door' ? pair(B('flip', 'FlipVertical', '开向', 'line'), h.w > 1700 ? '' : B('reverse', 'FlipHorizontal', '铰链', 'line')) : ''}`
+          : `<h2>墙体属性</h2>${field('length', '墙体长度', length(w), 200, 80000)}${pair(field('height', '层高', d.height, 2200, 8000), field('thick', '墙厚', d.thick, 50, 600))}`) +
         B('delete', 'Trash2', h ? '删除洞口' : '删除墙体', 'line danger wide')
     }
     panel(

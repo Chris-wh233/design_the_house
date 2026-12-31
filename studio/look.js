@@ -277,7 +277,7 @@ export function flightLook({
     const angle = MathUtils.radToDeg(Math.acos(MathUtils.clamp(-p.z, -1, 1)))
     hint.hidden = arrow.hidden = angle < 0.001 || pilot.rear
     if (hint.hidden) return
-    hint.textContent = '自由观察 · 偏离 ' + angle.toFixed(1) + '° · Space 回正'
+    hint.textContent = '自由观察 · 偏离 ' + angle.toFixed(1) + '°'
     const h = root.clientHeight,
       w = root.clientWidth
     const focal = h / 2 / Math.tan(MathUtils.degToRad(eye.fov / 2))

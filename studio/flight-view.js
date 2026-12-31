@@ -1,6 +1,6 @@
 import { crossingIndex } from './crossings.js'
 import { flightLook, followEye, zoomFollow } from './look.js'
-import { bindings, Controls, configure } from './bindings.js'
+import { Controls, configure } from './bindings.js'
 import { helix } from './sweep.js'
 import { MAX_SAMPLES } from './brushes/freehand.js'
 import { flightPanels, flightTools } from './flight-tools.js'
@@ -390,7 +390,7 @@ export function flightView({
   root.innerHTML = `
     <button class="fp-switch fp-card" title="Ctrl 解锁后切换视角" data-camera>第三人称</button>
     <div class="fp-tip" hidden><i></i></div>
-    <div class="fp-map fp-card" title="点击小地图后滚轮缩放，双击比例尺复位">
+    <div class="fp-map fp-card" title="正交小地图">
       <canvas aria-label="以锚点为中心的正交小地图"></canvas>
       <div class="fp-axes">${axes.map((a) => '<button data-axis="' + a + '">' + a + '</button>').join('')}</div>
       <output></output><div class="fp-size"><button data-resize="-40" aria-label="缩小地图窗口">${icon('Minus', 15)}</button><button data-resize="40" aria-label="放大地图窗口">${icon('Plus', 15)}</button></div>
@@ -400,17 +400,18 @@ export function flightView({
     <div class="fp-hover" hidden></div><div class="fp-selected" hidden></div>
     <div class="fp-forward" hidden></div><div class="fp-offset" hidden></div>
     <div class="fp-aim"></div><div class="fp-marker" hidden></div>
+    <button data-go="help" aria-label="使用帮助" title="使用帮助">${icon('CircleHelp')}</button>
     <section class="fp-near fp-card"><b>最近点</b><strong></strong><div></div><small></small><output hidden data-cross-info></output></section>
     <div class="fp-controls fp-card">
-      <div class="fp-primary"><strong>Enter 前进　U 回撤　I 恢复</strong><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button></div>
+      <div class="fp-primary"><strong>锚点驾驶</strong><button data-exit>退出</button><button class="primary" data-finish>完成</button></div>
       <div class="fp-position"></div>
       <div class="fp-stats"></div>
       <div class="fp-actions">
         <button data-pointer title="单独轻按 Ctrl 切换鼠标锁定"></button>
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
         <button data-tab="coil">螺旋</button><button data-sweep>扫掠</button><button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
-        <button data-tab="precision">精确 L</button><button data-tab="target">目标 F</button>
-        <button data-tab="track">轨迹 K</button><button data-cmd="display">正常 M</button><button data-tab="keys">按键帮助</button><button data-bindings>快捷键</button>
+        <button data-tab="precision">精确</button><button data-tab="target">目标</button>
+        <button data-tab="track">轨迹</button><button data-cmd="display">正常</button><button data-bindings>快捷键</button>
       </div>
       ${flightPanels}
       <div class="fp-row" data-sheet="coil" hidden>
@@ -418,7 +419,7 @@ export function flightView({
       <label>半径 mm<input data-coil="radius" type="number" min=".1" max="60000" value="50" step="any" required></label>
       <label>螺距 mm / 圈<input data-coil="pitch" type="number" min="-60000" max="60000" value="40" step="any" required></label>
       <label>圈数<input data-coil="turns" type="number" min=".01" max="100" value="3" step="any" required></label>
-      <label><input data-left type="checkbox">反向旋转</label><button data-coil-add>从锚点追加</button><small>长螺旋按整段最多 800 步采样</small>
+      <label><input data-left type="checkbox">反向旋转</label><button data-coil-add>从锚点追加</button>
       </div>
       <div class="fp-row" data-sheet="assist" hidden>
       <label>方向<select data-direction><option value="">自由</option>${['X', 'Y', 'Z', '-X', '-Y', '-Z', 'pX', 'pY', 'pZ'].map((v, i) => '<option value="' + v + '">' + ['+X', '+Y', '+Z', '−X', '−Y', '−Z', 'YZ 面', 'XZ 面', 'XY 面'][i] + '</option>').join('')}</select></label>
@@ -438,8 +439,7 @@ export function flightView({
         <label><input type="checkbox" data-invert>反转鼠标 Y 轴</label>
         <label><input type="checkbox" data-history>计入当前原始轨迹，排除末端 20 mm</label>
       </div>
-      <div class="fp-guide" data-sheet="keys" hidden>按住 R 回头　W/S 抬头与低头　A/D 左右转向　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放</div>
-    </div>`
+</div>`
   canvas.parentElement.append(root)
   document.body.classList.add('flying')
   const el = (q) => root.querySelector(q)
@@ -643,7 +643,6 @@ export function flightView({
     if (b?.hasAttribute('data-bindings')) {
       stop()
       return configure('flight', () => {
-        hints()
         focus()
       })
     }
@@ -703,28 +702,6 @@ export function flightView({
     keys.clear()
     pilot.clear()
   }
-  function hints() {
-    const k = bindings.flight
-    el('.fp-primary strong').textContent =
-      k.enter + ' 前进　' + k.u + ' 回撤　' + k.i + ' 恢复'
-    el('[data-cmd=restore]').textContent = '恢复 ' + k.i
-    el('.fp-guide').textContent =
-      k.w +
-      '/' +
-      k.s +
-      ' 抬头低头　' +
-      k.a +
-      '/' +
-      k.d +
-      ' 左右转向　' +
-      k.q +
-      '/' +
-      k.e +
-      ' 逆时针/顺时针滚转　' +
-      k.level +
-      ' 滚转归零　Ctrl 锁定或释放鼠标　Space 回正　单击选点 · Tab 切换 · 双击瞄准 · F 锁定　R 回头　⇧U 返回检查点　X/Y/Z 切换小地图 · 点击地图后滚轮缩放'
-  }
-  hints()
   const key = (e) =>
     e.code?.startsWith('Key')
       ? e.code.slice(3).toLowerCase()

@@ -1,4 +1,4 @@
-import { bindings, Controls, configure } from './studio/bindings.js'
+import { Controls, configure } from './studio/bindings.js'
 import { ruler } from './ruler.js'
 import { sweep, sweepPath } from './studio/sweep.js'
 import { flightView } from './studio/flight-view.js'
@@ -295,9 +295,9 @@ export function studio(app, edit) {
     const label = $('[data-stroke]')
     if (label)
       label.textContent = !stroke.active
-        ? '等待起点 · 双击或按 Enter 确认'
+        ? '等待起点'
         : stroke.pending
-          ? '临时连接 · Esc 取消定位'
+          ? '临时连接'
           : (rewind.active && stroke.samples.length > 1
               ? '回撤中'
               : dragging || motion.active
@@ -675,30 +675,27 @@ export function studio(app, edit) {
       `<div class="float end">${B('bindings', 'Keyboard', '', '', '快捷键设置')}${B('measure', 'Ruler', '量距', measuring ? 'on' : '', '两点量距')}${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
     )
     $('#foot').innerHTML = bottom()
-    let hh =
-      mode === 'endpoint'
-        ? '定位端点 · Enter / 双击确认'
+    const hh = measuring
+      ? '量距'
+      : mode === 'endpoint'
+        ? '定位端点'
         : mode === 'pick'
-          ? '选择顶点或面'
+          ? '选择'
           : mode === 'paint'
-            ? '单击选面 · Enter / 双击上色'
-            : mode === 'curve' || mode === 'arc'
-              ? control
-                ? '定位终点 · Enter / 双击确认'
-                : start
-                  ? (mode === 'arc' ? '定位经过点' : '定位控制点') +
-                    ' · Enter / 双击确认'
-                  : '定位起点 · Enter / 双击确认'
-              : start
-                ? '定位续画 · Enter / 双击确认 · Esc 收笔'
-                : '单击定位 · Enter / 双击落笔'
-    if (mode === 'freehand')
-      hh = stroke.active
-        ? `拖动或按键续画 · ${bindings.free.u} 回撤 · Enter / 双击完成`
-        : 'Enter / 双击确认自由曲线起点'
-    if (measuring) hh = '点两处量距 · Esc 退出'
+            ? '选择表面'
+            : mode === 'freehand'
+              ? '自由绘制'
+              : !start
+                ? '等待起点'
+                : control
+                  ? '等待终点'
+                  : mode === 'arc'
+                    ? '等待经过点'
+                    : mode === 'curve'
+                      ? '等待控制点'
+                      : '等待下一点'
     $('#hint').innerHTML =
-      `<div class="axis"><b style="color:#b05632">X</b>　<b style="color:#517936">Y 高度</b>　<b style="color:#3969ae">Z</b>　·　mm</div><div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''}<span class="rotate-tip"> · Shift+左拖或右拖旋转</span></div>`
+      `<div class="axis"><b style="color:#b05632">X</b>　<b style="color:#517936">Y 高度</b>　<b style="color:#3969ae">Z</b>　·　mm</div><div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''}</div>`
     let draft = m(),
       n = options[choice]?.ids.length,
       f = draft.faces[selected]
@@ -710,7 +707,7 @@ export function studio(app, edit) {
       ? `<p class="mesh-note warning" role="alert">${invalid} 个面无法三角化。请检查重合点、交叉轮廓或撤销上次编辑。仍可导出 .zj 备份。</p>`
       : ready
         ? `<p class="mesh-note">${validFaces} 个有效面 · 可入库或导出 GLB</p>`
-        : '<p class="mesh-note">点线草稿随项目保存。闭合后确认填面，即可入库或导出 GLB。</p>'
+        : '<p class="mesh-note">点线草稿 · 暂无有效面</p>'
     if (n)
       html += `<div class="tip" style="margin-top:16px">闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 && !options[choice].sides ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
     const active = draft.curves?.find((c) => c.id === editing)
@@ -732,8 +729,6 @@ export function studio(app, edit) {
         ) +
         B('remove', 'Trash2', '移除曲线及关联面', 'line wide danger')
     if (active) html += B('sweep', 'Layers', '沿曲线扫掠', 'line wide')
-    if (mode === 'pick' && draft.curves?.some((c) => c.type !== 'freehand'))
-      html += '<p>单击曲线内部以编辑控制点或经过点。</p>'
     if (vertex !== null) {
       let p = draft.points[vertex]
       html +=
@@ -792,9 +787,7 @@ export function studio(app, edit) {
               '</option>',
           )
           .join('') +
-        '</select></label><details><summary>按住 ' +
-        bindings.free.u +
-        ' 回撤速度（像素/秒）</summary>' +
+        '</select></label><details><summary>回撤速度（像素/秒）</summary>' +
         pair(
           ...rewind.rates.map((v, i) =>
             field(
@@ -808,18 +801,7 @@ export function studio(app, edit) {
             ),
           ),
         ) +
-        '</details><p>轻按 ' +
-        bindings.free.u +
-        ' 沿原轨迹回退一个等效像素，长按加速，松开即停。确认起点后，左拖或按 ' +
-        [
-          bindings.free.w,
-          bindings.free.s,
-          bindings.free.a,
-          bindings.free.d,
-          bindings.free.space,
-          bindings.free.down,
-        ].join(' / ') +
-        ' 依次向前、后、左、右、上、下续画，松开暂停。单击预览虚线，继续绘制会接入该位置。Esc 先取消定位，再取消整条。Enter 或双击完成。</p>'
+        '</details>'
     if (['curve', 'arc', 'line3', 'endpoint', 'freehand'].includes(mode))
       html +=
         section('绘制平面') +
@@ -839,10 +821,7 @@ export function studio(app, edit) {
               B('end', 'Check', '结束连线', 'line'),
               B('loop', 'Pentagon', '闭合', 'line'),
             )
-          : '') +
-        (mode === 'freehand'
-          ? ''
-          : `<p>${mode === 'endpoint' ? '确认后创建或复用端点，并拆分经过该点的线段。' : mode === 'arc' ? '依次确认起点、经过点和终点。' : mode === 'curve' ? '依次确认起点、控制点和终点。' : '确认起点后逐点连线。X/Y/Z 锁定世界轴，再按解除。'}单击只移动锚点，Enter 或双击确认。W/S 深度，A/D 左右，空格/Shift+空格 上下，1/2/3 切换精度，Shift+左拖或右拖旋转。Tab 切换候选，按住 Alt 暂停吸附。</p>`)
+          : '')
     html += `<hr>${B('table', 'Armchair', '载入可编辑边桌', 'line wide')}<div style="margin-top:10px">${B('glb', 'Download', '导出 GLB 模型', 'wide', '导出 GLB 模型', !ready)}</div>`
     panel(
       html,
@@ -1579,6 +1558,7 @@ export function studio(app, edit) {
       else action('end')
       return !stroke.active
     },
+    pauseForHelp: stopInput,
     get inFlight() {
       return !!flight
     },

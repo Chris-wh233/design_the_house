@@ -85,8 +85,10 @@ with sync_playwright() as pw:
               const b=e.getBoundingClientRect()
               return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e
             }"""), (w,key)
-    page.locator('[data-tab=keys]').click()
-    assert page.locator('.fp-guide').is_visible()
+    page.locator('.fp [data-go=help]').click()
+    assert page.locator('.manual-list summary').first.inner_text()=='锚点驾驶'
+    page.keyboard.press('Escape')
+    assert page.locator('.fp-position').is_visible()
     assert not errors,errors
     print('Layout checks passed')
     browser.close()
