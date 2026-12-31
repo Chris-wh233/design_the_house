@@ -1101,6 +1101,34 @@ export function studio(app, edit) {
       }
       return
     }
+    if (
+      mouse &&
+      e.buttons === 1 &&
+      e.pointerType === 'mouse' &&
+      !measuring &&
+      !stroke.active
+    ) {
+      const dx = e.clientX - mouse[0],
+        dy = e.clientY - mouse[1]
+      if (!mouse.pan && Math.hypot(dx, dy) <= 5) return
+      gesture.cancel()
+      clearHover()
+      mouse = [e.clientX, e.clientY]
+      mouse.pan = true
+      // One CSS pixel at the orbit target's depth, in the camera plane.
+      const scale =
+        (2 *
+          cam.position.distanceTo(ctrl.target) *
+          Math.tan((cam.fov * Math.PI) / 360)) /
+        canvas.clientHeight
+      const offset = new T.Vector3(-dx, dy, 0)
+        .applyQuaternion(cam.quaternion)
+        .multiplyScalar(scale)
+      cam.position.add(offset)
+      ctrl.target.add(offset)
+      cam.updateMatrixWorld()
+      return
+    }
     if (e.buttons) {
       if (mouse && Math.hypot(mouse[0] - e.clientX, mouse[1] - e.clientY) > 5)
         mouse = null
@@ -1121,6 +1149,7 @@ export function studio(app, edit) {
     validClick =
       e.button === 0 &&
       !!mouse &&
+      !mouse.pan &&
       Math.hypot(mouse[0] - e.clientX, mouse[1] - e.clientY) <= 5
     if (!validClick) gesture.cancel()
     mouse = null

@@ -10,6 +10,7 @@ const sources = [
   'help.js',
   'topics.js',
   'tests/help_browser.py',
+  'tests/pan_browser.py',
   'tests/help.test.mjs',
   'ui.js',
   'plan.js',
