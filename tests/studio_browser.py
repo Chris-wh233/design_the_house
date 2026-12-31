@@ -812,6 +812,7 @@ with sync_playwright() as pw:
     if page.evaluate('!!document.pointerLockElement'):
         page.keyboard.press('Control')
         page.wait_for_function('()=>!document.pointerLockElement')
+    page.locator('[data-advanced]').click()
     page.locator('[data-tab=assist]').click()
     for attr,value in [('grid','三面'),('mirror','0'),('direction','X')]:
         page.locator('[data-'+attr+']').select_option(value)
@@ -878,6 +879,7 @@ with sync_playwright() as pw:
     if page.evaluate('!!document.pointerLockElement'):
         page.keyboard.press('Control')
         page.wait_for_function('()=>!document.pointerLockElement')
+    page.locator('[data-advanced]').click()
     page.locator('[data-tab=coil]').click()
     page.locator('[data-coil-axis]').select_option('Y')
     page.locator('[data-coil-add]').click()

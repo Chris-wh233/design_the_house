@@ -30,6 +30,7 @@ export function planePoint(camera, target, ndc, plane, position = null) {
   const base = position || (plane === 'view' ? target : new T.Vector3())
   const ray = new T.Raycaster()
   ray.setFromCamera(ndc, camera)
+  if (Math.abs(normal.dot(ray.ray.direction)) < 1e-8) return null
   const p = ray.ray.intersectPlane(
     new T.Plane().setFromNormalAndCoplanarPoint(normal, base),
     new T.Vector3(),

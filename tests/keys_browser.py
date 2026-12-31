@@ -137,6 +137,7 @@ with sync_playwright() as pw:
     kb.press('Shift+q')
     kb.press('Shift+j')
     assert abs(roll()-15)<0.01,hud.inner_text()
+    page.locator('[data-advanced]').click()
     button('[data-bindings]')
     button('[data-reset]')
     save()

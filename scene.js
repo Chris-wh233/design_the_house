@@ -24,8 +24,8 @@ export function scene(studio = false) {
   let canvas = renderer.domElement
   stage.append(canvas)
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
-  const world = new T.Scene(),
-    cam = new T.PerspectiveCamera(studio ? 39 : 43, 1, studio ? 1 : 8, 300000)
+  const world = new T.Scene()
+  let cam = new T.PerspectiveCamera(studio ? 39 : 43, 1, studio ? 1 : 8, 300000)
   world.background = new T.Color(studio ? 0xf2f6f6 : 0xe6ecee)
   world.add(new T.HemisphereLight(0xfffdfa, 0xc6c2ba, 1.96))
   let sun = new T.DirectionalLight(0xfff5df, 1.72)
@@ -47,11 +47,20 @@ export function scene(studio = false) {
   }
   ctrl.minDistance = studio ? 80 : 500
   ctrl.maxDistance = 160000
+  const panSpeed = ctrl.panSpeed
   function resize() {
     let w = stage.clientWidth,
       h = stage.clientHeight
     renderer.setSize(w, h, false)
-    cam.aspect = w / h
+    if (studio)
+      ctrl.panSpeed = cam.isOrthographicCamera
+        ? w / cam.position.distanceTo(ctrl.target)
+        : panSpeed
+    cam.aspect = w / Math.max(h, 1)
+    if (cam.isOrthographicCamera) {
+      cam.right = cam.top * cam.aspect
+      cam.left = -cam.right
+    }
     cam.updateProjectionMatrix()
     ctrl.handleResize?.()
   }
@@ -78,7 +87,22 @@ export function scene(studio = false) {
     canvas,
     cast,
     ndc,
+    setCamera(next) {
+      cam = s.cam = ctrl.object = next
+      if (next.isOrthographicCamera) {
+        ctrl.minZoom = next.top / 1000000
+        ctrl.maxZoom = next.top / 10
+      }
+      resize()
+      ctrl.update()
+      cam.updateMatrixWorld()
+    },
     zoom(f) {
+      if (cam.isOrthographicCamera) {
+        cam.zoom = T.MathUtils.clamp(cam.zoom / f, ctrl.minZoom, ctrl.maxZoom)
+        cam.updateProjectionMatrix()
+        return
+      }
       cam.position.sub(ctrl.target).multiplyScalar(f).add(ctrl.target)
     },
     destroy() {

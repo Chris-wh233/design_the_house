@@ -365,6 +365,7 @@ export function flightView({
   settings,
   refresh,
   leave,
+  overview,
   openSweep,
 }) {
   const { canvas, cam, ctrl } = s
@@ -409,9 +410,13 @@ export function flightView({
       <div class="fp-actions">
         <button data-pointer title="单独轻按 Ctrl 切换鼠标锁定"></button>
         ${[1, 2, 3].map((n, i) => '<button data-level="' + n + '">' + n + ' ' + ['精细', '常规', '快速'][i] + '</button>').join('')}
-        <button data-tab="coil">螺旋</button><button data-sweep>扫掠</button><button data-tab="assist">辅助</button><button data-settings data-tab="settings">灵敏度</button>
+        <button data-overview>全貌</button><button data-advanced aria-expanded="false">高级 ▾</button>
+        <button data-settings data-tab="settings">灵敏度</button><button data-cmd="display">正常</button>
+      </div>
+      <div class="fp-actions" data-extra hidden>
+        <button data-tab="coil">螺旋</button><button data-sweep>扫掠</button><button data-tab="assist">辅助</button>
         <button data-tab="precision">精确</button><button data-tab="target">目标</button>
-        <button data-tab="track">轨迹</button><button data-cmd="display">正常</button><button data-bindings>快捷键</button>
+        <button data-tab="track">轨迹</button><button data-bindings>快捷键</button>
       </div>
       ${flightPanels}
       <div class="fp-row" data-sheet="coil" hidden>
@@ -623,6 +628,18 @@ export function flightView({
   root.oncontextmenu = (e) => e.preventDefault()
   root.onclick = (e) => {
     const b = e.target.closest('button')
+    if (b?.hasAttribute('data-overview')) return overview()
+    if (b?.hasAttribute('data-advanced')) {
+      const extra = el('[data-extra]')
+      extra.hidden = !extra.hidden
+      b.setAttribute('aria-expanded', String(!extra.hidden))
+      b.textContent = extra.hidden ? '高级 ▾' : '高级 ▴'
+      if (extra.hidden)
+        for (const panel of root.querySelectorAll('[data-sheet]'))
+          if (!panel.hidden) tools.sheet(panel.dataset.sheet)
+      focus()
+      return
+    }
     if (b === cameraButton) {
       following = !following
       root.classList.toggle('following', following)
@@ -932,6 +949,11 @@ export function flightView({
   view.toggle()
   return {
     frame,
+    resume() {
+      dirty = true
+      focus()
+      frame()
+    },
     down,
     up,
     stop,

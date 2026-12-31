@@ -112,6 +112,7 @@ with sync_playwright() as pw:
     if page.evaluate('!!document.pointerLockElement'):
         page.keyboard.press('Control')
         page.wait_for_function('()=>!document.pointerLockElement')
+    page.locator('[data-advanced]').click()
     page.locator('[data-tab=coil]').click()
     page.locator('[data-coil-add]').click()
     page.keyboard.press('Escape')

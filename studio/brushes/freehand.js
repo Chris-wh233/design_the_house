@@ -16,7 +16,7 @@ export function pixelSize(camera, p, height) {
   camera.updateMatrixWorld()
   const depth = -p.clone().applyMatrix4(camera.matrixWorldInverse).z
   return (
-    (2 * Math.max(camera.near, depth)) /
+    (2 * (camera.isOrthographicCamera ? 1 : Math.max(camera.near, depth))) /
     (camera.projectionMatrix.elements[5] * Math.max(1, height))
   )
 }
@@ -168,6 +168,7 @@ export function strokeOverlay(world) {
     line.frustumCulled = false
     line.visible = false
     line.renderOrder = 4
+    line.userData.stroke=true
     world.add(line)
     return line
   }

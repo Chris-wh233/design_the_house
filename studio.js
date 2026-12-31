@@ -1,3 +1,4 @@
+import { orient, directions, changeProjection } from './studio/views.js'
 import { eraseDraft } from './studio/erase.js'
 import { marquee } from './studio/marquee.js'
 import { Controls, configure } from './studio/bindings.js'
@@ -294,6 +295,11 @@ export function studio(app, edit) {
   function updateStroke() {
     displayStroke(stroke, stroke.pending ? pixel(stroke.pending) : 1)
     if (mode !== 'freehand') return
+    const pipe = $('[data-go=tube]')
+    if (pipe)
+      pipe.disabled = stroke.active
+        ? !!stroke.pending || stroke.samples.length < 2
+        : !m().curves?.some((c) => c.id === lastStroke)
     const label = $('[data-stroke]')
     if (label)
       label.textContent = !stroke.active
@@ -323,6 +329,7 @@ export function studio(app, edit) {
     }
     updateStroke()
   }
+  let lastStroke = null
   function confirmStroke(solid = null) {
     const p = initial()
     if (!stroke.active) {
@@ -339,6 +346,7 @@ export function studio(app, edit) {
           m().version = 2
           m().curves ??= []
           m().curves.push(stroke.definition(a, b))
+          lastStroke = m().curves.at(-1).id
           if (solid) {
             m().faces.push({ ids: [], color: col, sweep: solid })
           }
@@ -395,10 +403,13 @@ export function studio(app, edit) {
     canvas,
     anchor: cursor,
     onFocus: () => motion.clear(),
-    onCoordinate(i, value) {
+    onCoordinate(i, value, relative) {
       gesture.cancel()
-      const p = initial()
-      p.setComponent(i, value)
+      const p = relative
+        ? (cursor.position?.clone() ?? new T.Vector3())
+        : initial()
+      p.setComponent(i, relative ? p.getComponent(i) + value : value)
+      if (Math.abs(p.getComponent(i)) > 60000) return toast('超出锚点坐标范围')
       if (cursor.locate(p)) {
         if (stroke.active) {
           stroke.locate(p)
@@ -431,6 +442,7 @@ export function studio(app, edit) {
     }
     stopInput()
     cursor.locate(stroke.tip)
+    reference.visible = false
     overlay.hideGuides()
     if (quick) quick.visible = false
     flight = flightView({
@@ -444,6 +456,7 @@ export function studio(app, edit) {
       settings,
       refresh: updateStroke,
       leave: leaveFlight,
+      overview: inspectWork,
       openSweep: () => sweepDialog(null),
     })
   }
@@ -473,6 +486,7 @@ export function studio(app, edit) {
     if (stroke.active) updateStroke()
   }
   const releaseInput = (e) => {
+    if (viewing) return
     if (flight) return flight.up(e)
     if (mode === 'freehand') {
       for (const id of freeKeys.up(e)) {
@@ -506,7 +520,7 @@ export function studio(app, edit) {
     clearHover()
   })
   s.frame = () => {
-    if (eraseSession) return
+    if (eraseSession || viewing) return
     if (flight) return flight.frame()
     if (
       document.hidden ||
@@ -523,9 +537,194 @@ export function studio(app, edit) {
     } else if (rewind.active) rewind.tick(performance.now())
     else motion.tick(performance.now())
     if (measuring) tape.draw()
+    if (cube && !cam.quaternion.equals(cubePose)) {
+      // Convert the inverse camera rotation to CSS's downward Y axis.
+      cubePose.copy(cam.quaternion)
+      const { x, y, z, w } = cubePose
+      cube.style.transform =
+        'matrix3d(' +
+        new T.Matrix4()
+          .makeRotationFromQuaternion(new T.Quaternion(x, -y, z, w))
+          .elements.join(',') +
+        ')'
+    }
+    planeReference()
     overlay.render(motion.active || rewind.active, model)
   }
+  let cube
+  const cubePose = new T.Quaternion()
+  const previousViews = []
+  let viewing = false
+  function setCamera(next) {
+    cam = next
+    s.setCamera(cam)
+    overlay.setCamera(cam)
+  }
+  function changeView(id) {
+    stopInput()
+    if (id === 'previous') {
+      const prior = previousViews.pop()
+      if (!prior) return
+      ctrl.target.copy(prior.target)
+      setCamera(prior.cam)
+    } else {
+      previousViews.push({ cam: cam.clone(), target: ctrl.target.clone() })
+      if (previousViews.length > 16) previousViews.shift()
+      if (id === 'projection') setCamera(changeProjection(cam, ctrl.target))
+      else if (id === 'fit') fit()
+      else orient(cam, ctrl.target, id)
+    }
+    ctrl.update()
+    cam.updateMatrixWorld()
+    preview()
+    focusCanvas()
+  }
+  function viewMenu() {
+    stopInput()
+    modal(
+      '视角',
+      `<div class="view-directions">${Object.entries(directions)
+        .map(([key, [name]]) => B('orient:' + key, null, name))
+        .join('')}</div>
+      <div class="actions">${B('orient:projection', 'Box', cam.isOrthographicCamera ? '切换透视' : '切换正交', 'line')}${B('orient:previous', 'Undo2', '上一视图', 'line', '上一视图', !previousViews.length)}</div>
+      ${B('solo', 'Eye', '只看作品', 'primary wide')}`,
+    )
+  }
+  function inspectWork() {
+    stopInput()
+    viewing = true
+    const previousEye = s.eye
+    let tipMarker
+    const hidden = []
+    const hide = (o) => {
+      if (o.visible) {
+        hidden.push(o)
+        o.visible = false
+      }
+    }
+    for (const obj of world.children) {
+      if (obj === model || obj.isLight || (flight && obj.userData.stroke))
+        continue
+      hide(obj)
+    }
+    if (!flight) {
+      const connected = new Set(m().edges.flat())
+      for (const c of m().curves ?? []) {
+        connected.add(c.start)
+        connected.add(c.end)
+      }
+      if (connected.size === m().points.length)
+        for (const obj of model.children) if (obj.isPoints) hide(obj)
+    }
+    if (flight) {
+      const { box: bounds } = fitDraft(m(), geometryIndex)
+      for (const p of stroke.samples) bounds.expandByPoint(V(p))
+      for (const p of stroke.reflected() || []) bounds.expandByPoint(V(p))
+      const eye = new T.PerspectiveCamera(
+        39,
+        canvas.clientWidth / canvas.clientHeight,
+        0.1,
+        4000000,
+      )
+      frameBox(
+        eye,
+        {
+          target: new T.Vector3(),
+          minDistance: 20,
+          maxDistance: 4000000,
+          update() {},
+        },
+        bounds,
+        new T.Vector3(1, 1, 1),
+        canvas.clientWidth,
+        canvas.clientHeight,
+        [48, 48, 48, 84],
+        100,
+      )
+      tipMarker = new T.Points(
+        new T.BufferGeometry().setFromPoints([cursor.position]),
+        new T.PointsMaterial({
+          color: 0xff8424,
+          size: 10,
+          sizeAttenuation: false,
+          transparent: true,
+          depthTest: false,
+        }),
+      )
+      tipMarker.renderOrder = 10
+      world.add(tipMarker)
+      s.eye = eye
+    }
+    ctrl.enabled = false
+    document.body.classList.add('view-only')
+    modal(flight ? '全貌' : '只看作品', '')
+    const dialog = $('dialog')
+    dialog.innerHTML = B(
+      'close',
+      'Undo2',
+      flight ? '返回驾驶' : '返回绘制',
+      'primary',
+    )
+    dialog.querySelector('button').focus()
+    dialog.addEventListener(
+      'close',
+      () => {
+        viewing = false
+        document.body.classList.remove('view-only')
+        for (const obj of hidden) obj.visible = true
+        if (tipMarker) dispose(tipMarker)
+        s.eye = previousEye
+        ctrl.enabled = !flight
+        if (flight) flight.resume()
+        else focusCanvas()
+      },
+      { once: true },
+    )
+  }
+  const reference = new T.GridHelper(1, 8, 0x32978d, 0x69a9a5)
+  reference.material.transparent = true
+  reference.material.opacity = 0.3
+  reference.material.depthWrite = false
+  world.add(reference)
+  const up = new T.Vector3(0, 1, 0),
+    normal = new T.Vector3()
+  function planeReference() {
+    const p = cursor.position
+    reference.visible =
+      !!p &&
+      grid.visible &&
+      !measuring &&
+      (drawing() || mode === 'freehand' || mode === 'endpoint')
+    if (!reference.visible) {
+      const label = $('[data-depth]')
+      if (label?.textContent) label.textContent = ''
+      return
+    }
+    const i = { XZ: 1, XY: 2, YZ: 0 }[plane]
+    if (plane === 'view') cam.getWorldDirection(normal)
+    else normal.set(0, 0, 0).setComponent(i, 1)
+    reference.position.copy(p)
+    reference.quaternion.setFromUnitVectors(up, normal)
+    reference.scale.setScalar(pixel(p) * 160)
+    const label = $('[data-depth]')
+    const depth =
+      plane === 'view'
+        ? normal.dot(p) - normal.dot(ctrl.target)
+        : p.getComponent(i)
+    const text =
+      (plane === 'view' ? '相对深度 ' : plane + ' · ' + 'XYZ'[i] + ' ') +
+      Number(depth.toFixed(1)) +
+      ' mm'
+    if (label && label.textContent !== text) label.textContent = text
+  }
+
   function fit() {
+    if (cam.isOrthographicCamera) {
+      setCamera(changeProjection(cam, ctrl.target))
+      fit()
+      setCamera(changeProjection(cam, ctrl.target))
+      return
+    }
     let { v, span, box } = fitDraft(m(), geometryIndex)
     const w = canvas.clientWidth,
       h = canvas.clientHeight
@@ -679,7 +878,11 @@ export function studio(app, edit) {
     $('#top').innerHTML = controls(
       `<div class="float end">${B('bindings', 'Keyboard', '', '', '快捷键设置')}${B('measure', 'Ruler', '量距', measuring ? 'on' : '', '两点量距')}${B('inspect', null, '悬浮坐标', inspect ? 'on' : '', '显示坐标和相对锚点的差值')}${B('snap', 'Magnet', '', snap ? 'on' : '', '几何吸附')}${B('grid', 'Grid3x3', '', grid.visible ? 'on' : '', '显示网格')}${B('newDraft', 'FilePlus2', '新作')}</div>`,
     )
-    $('#foot').innerHTML = bottom()
+    $('#foot').innerHTML = bottom(
+      `<button data-go="views" title="视角立方体" aria-label="视角立方体"><span class="view-cube" aria-hidden="true">${['正', '右', '后', '左', '顶', '底'].map((label, i) => `<b style="transform:rotate${i < 4 ? 'Y' : 'X'}(${i < 4 ? i * 90 : i === 4 ? 90 : -90}deg) translateZ(9px)">${label}</b>`).join('')}</span></button>`,
+    )
+    cube = $('.view-cube')
+    cubePose.set(0, 0, 0, 0)
     const hh = measuring
       ? '量距'
       : mode === 'endpoint'
@@ -775,6 +978,7 @@ export function studio(app, edit) {
           '确认起点后进入锚点驾驶',
           !stroke.active,
         ) +
+        B('tube', 'Layers', '圆管预览', 'line wide') +
         '<div class="tip" data-stroke></div><label>轨迹处理<select data-key="smooth">' +
         [
           [0, '原始轨迹'],
@@ -809,7 +1013,7 @@ export function studio(app, edit) {
         '</details>'
     if (['curve', 'arc', 'line3', 'endpoint', 'freehand'].includes(mode))
       html +=
-        section('绘制平面') +
+        section('绘制平面', '<small data-depth></small>') +
         `<select data-key="plane" aria-label="绘制平面">${[
           ['view', '跟随视角'],
           ['XZ', '水平面 XZ'],
@@ -886,7 +1090,7 @@ export function studio(app, edit) {
     helpers.visible = handle.visible = !!mark
     if (mark) {
       handle.position.copy(mark)
-      handle.scale.setScalar(cam.position.distanceTo(mark) * 0.006)
+      handle.scale.setScalar(pixel(mark) * 6)
       helpers.geometry.setFromPoints([
         active ? V(m().points[active.start]) : start,
         mark,
@@ -1121,11 +1325,7 @@ export function studio(app, edit) {
       mouse = [e.clientX, e.clientY]
       mouse.pan = true
       // One CSS pixel at the orbit target's depth, in the camera plane.
-      const scale =
-        (2 *
-          cam.position.distanceTo(ctrl.target) *
-          Math.tan((cam.fov * Math.PI) / 360)) /
-        canvas.clientHeight
+      const scale = pixel(ctrl.target)
       const offset = new T.Vector3(-dx, dy, 0)
         .applyQuaternion(cam.quaternion)
         .multiplyScalar(scale)
@@ -1238,30 +1438,61 @@ export function studio(app, edit) {
       })
     }
     kind.onchange()
+    const draw = ghostPreview(form)
+    function build() {
+      const sizes = inputs
+        .filter((el) => !el.disabled)
+        .map((el) => el.valueAsNumber)
+      const [a, b] = sizes
+      const profile =
+        kind.value === 'circle'
+          ? Array.from({ length: 16 }, (_, i) => [
+              (Math.cos((i * Math.PI) / 8) * a) / 2,
+              (Math.sin((i * Math.PI) / 8) * a) / 2,
+            ])
+          : kind.value === 'rect'
+            ? polygonVertices([a, b, a, b])
+            : polygonVertices(sizes)
+      if (!profile) throw Error('截面边长无法闭合')
+      if (!curve && stroke.samples.length < 2) throw Error('请先绘制轨迹')
+      const draft = curve
+        ? m()
+        : { points: [stroke.samples[0], stroke.samples.at(-1)] }
+      const path = curve ?? stroke.definition(0, 1)
+      return sweep(
+        sweepPath(samples(evaluate(draft, path)), path.pinned),
+        profile,
+        form.elements.caps.checked,
+      )
+    }
+    const warning = form.querySelector('[role=alert]')
+    function show() {
+      kind.onchange()
+      draw(null)
+      warning.textContent = ''
+      if (!form.checkValidity()) return
+      try {
+        const mesh = build()
+        const tmp = blank()
+        tmp.faces.push({ ids: [], color: col, sweep: mesh })
+        if (!curve && stroke.reflected()) {
+          const copy = structuredClone(mesh)
+          for (const p of copy.vertices) p[stroke.mirror] *= -1
+          copy.indices.reverse()
+          tmp.faces.push({ ids: [], color: col, sweep: copy })
+        }
+        draw(tmp)
+      } catch (err) {
+        warning.textContent = err.message
+      }
+    }
+    form.oninput = show
+    show()
     form.onsubmit = (e) => {
       e.preventDefault()
       try {
-        const sizes = inputs
-          .filter((el) => !el.disabled)
-          .map((el) => el.valueAsNumber)
-        const [a, b] = sizes,
-          caps = form.elements.caps.checked
-        const profile =
-          kind.value === 'circle'
-            ? Array.from({ length: 16 }, (_, i) => [
-                (Math.cos((i * Math.PI) / 8) * a) / 2,
-                (Math.sin((i * Math.PI) / 8) * a) / 2,
-              ])
-            : kind.value === 'rect'
-              ? polygonVertices([a, b, a, b])
-              : polygonVertices(sizes)
-        if (!profile) throw Error('截面边长无法闭合')
+        const mesh = build()
         if (curve) {
-          const mesh = sweep(
-            sweepPath(samples(evaluate(m(), curve)), curve.pinned),
-            profile,
-            caps,
-          )
           if (
             !app.commit(() =>
               m().faces.push({ ids: [], color: col, sweep: mesh }),
@@ -1270,24 +1501,44 @@ export function studio(app, edit) {
             throw Error('网格过大')
           redraw()
         } else {
-          if (stroke.samples.length < 2) throw Error('请先绘制轨迹')
-          const draft = { points: [stroke.samples[0], stroke.samples.at(-1)] }
-          const solid = sweep(
-            sweepPath(
-              samples(evaluate(draft, stroke.definition(0, 1))),
-              stroke.pinned,
-            ),
-            profile,
-            caps,
-          )
-          leaveFlight(true, solid)
+          if (flight) leaveFlight(true, mesh)
+          else confirmStroke(mesh)
           if (stroke.active) throw Error('未能提交，请检查轨迹和网格大小')
         }
         $('dialog').close()
       } catch (err) {
-        form.querySelector('[role=alert]').textContent = err.message
+        warning.textContent = err.message
       }
     }
+  }
+  function ghostPreview(form) {
+    let ghost
+    const dialog = form.closest('dialog')
+    dialog.classList.add('preview-form')
+    function draw(draft) {
+      if (ghost) dispose(ghost)
+      ghost = null
+      if (!draft) return
+      ghost = modelGroup(draft, true)
+      for (const obj of ghost.children) {
+        Object.assign(obj.material, {
+          transparent: true,
+          opacity: obj.isMesh ? 0.38 : 0.8,
+          depthWrite: false,
+        })
+      }
+      world.add(ghost)
+    }
+    dialog.addEventListener(
+      'close',
+      () => {
+        draw(null)
+        dialog.classList.remove('preview-form')
+        if (!flight) focusCanvas()
+      },
+      { once: true },
+    )
+    return draw
   }
   function shape(k) {
     const polygon = k === 'quad' || k === 'triangle'
@@ -1325,6 +1576,7 @@ export function studio(app, edit) {
           .join('') +
         '</select></label>'
       : ''
+    const center = cursor.position?.toArray() ?? [0, 0, 0]
     const note = flat
       ? '以图形外接框中心定位。' +
         (k === 'quad' ? '按顺序输入四条边长，自动生成圆内接四边形。' : '')
@@ -1335,38 +1587,52 @@ export function studio(app, edit) {
       '添加' +
         shapes.find((row) => row[0] === k)[2] +
         (flat ? ' · 二维面' : ''),
-      `<form id="shape-form"><p>${note}</p>${planes}${pair(...dims.slice(0, 2))}${dims.length > 2 ? pair(...dims.slice(2)) : ''}${pair(...['X', 'Y', 'Z'].map((c) => field(c, c, 0, -12000, 12000, 1, '')))}<p role="alert"></p><div class="actions"><button class="primary" type="submit">${icon('Plus')}添加到作品</button></div></form>`,
+      `<form id="shape-form"><p>${cursor.docked ? '原点' : '空间锚点'} · ${note}</p>${planes}${pair(...dims.slice(0, 2))}${dims.length > 2 ? pair(...dims.slice(2)) : ''}${pair(...['X', 'Y', 'Z'].map((c, i) => field(c, c, center[i], -60000, 60000, 'any', '')))}<p role="alert"></p><div class="actions"><button class="primary" type="submit">${icon('Plus')}添加到作品</button></div></form>`,
     )
     const form = $('#shape-form')
     const inputs = [...form.querySelectorAll('input')]
     inputs.forEach((el) => (el.required = true))
+    const draw = ghostPreview(form)
+    const warning = form.querySelector('[role=alert]')
+    function apply(target) {
+      const values = inputs.map((el) => el.valueAsNumber)
+      primitive(
+        target,
+        k === 'cube' ? 'box' : k,
+        values.slice(-3),
+        values.slice(0, -3),
+        col,
+        form.querySelector('select')?.value,
+      )
+    }
+    form.oninput = () => {
+      draw(null)
+      warning.textContent = ''
+      if (!form.checkValidity()) return
+      try {
+        const temp = blank()
+        apply(temp)
+        draw(temp)
+      } catch {
+        warning.textContent = '最长边必须小于其余边长之和，请调整尺寸。'
+      }
+    }
+    form.oninput()
     form.onsubmit = (e) => {
       e.preventDefault()
-      const values = inputs.map((el) => el.valueAsNumber)
-      const sizes = values.slice(0, -3)
-      const warning = form.querySelector('[role=alert]')
-      if (polygon && !polygonVertices(sizes)) {
-        warning.textContent = '最长边必须小于其余边长之和，请调整尺寸。'
-        return
-      }
-      if (
-        !app.commit(() =>
-          primitive(
-            m(),
-            k === 'cube' ? 'box' : k,
-            values.slice(-3),
-            sizes,
-            col,
-            form.querySelector('select')?.value,
-          ),
-        )
-      ) {
+      if (warning.textContent) return
+      if (!app.commit(() => apply(m()))) {
         warning.textContent = '图形添加失败，请检查尺寸和端点数量。'
         return
       }
       $('dialog').close()
       mode = 'pick'
-      reset()
+      axis = editing = start = control = vertex = selected = origin = null
+      choice = method = 0
+      cursor.snapTarget = null
+      stopInput()
+      redraw()
+      changed()
       focusCanvas()
     }
   }
@@ -1393,7 +1659,12 @@ export function studio(app, edit) {
   }
   function action(a) {
     let [k, i] = a.split(':')
+    if (eraseSession || viewing) return
+    if (k === 'views') return viewMenu()
+    if (k === 'orient') return changeView(i)
+    if (k === 'solo') return inspectWork()
     if (k === 'eraseBox') {
+      reference.visible = false
       if (flight || paused || stroke.active || start || control)
         return toast('请先完成或取消当前绘制，暂停的自由曲线需切回自由画笔')
       if (measuring) {
@@ -1462,9 +1733,14 @@ export function studio(app, edit) {
         focusCanvas()
         return
       case 'fit':
-        fit()
-        focusCanvas()
+        return changeView('fit')
+      case 'tube': {
+        stopInput()
+        if (stroke.active) return sweepDialog(null)
+        const path = m().curves?.find((c) => c.id === lastStroke)
+        if (path) return sweepDialog(path)
         return
+      }
       case 'sweep':
         return sweepDialog(m().curves.find((c) => c.id === editing))
       case 'bindings':
@@ -1489,7 +1765,9 @@ export function studio(app, edit) {
         break
       case 'newDraft':
       case 'table':
-        if (!app.commit(() => (app.d.draft = k === 'table' ? table() : blank())))
+        if (
+          !app.commit(() => (app.d.draft = k === 'table' ? table() : blank()))
+        )
           return
         mode = k === 'table' ? 'pick' : 'line3'
         reset()
@@ -1605,6 +1883,7 @@ export function studio(app, edit) {
     if (k === 'name' && v) app.commit(() => (m().name = v))
     if (k === 'plane') {
       plane = v
+      clearHover()
       focusCanvas()
       gesture.cancel()
     }

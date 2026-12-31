@@ -65,6 +65,7 @@ export function anchorOverlay({
   const observer = new ResizeObserver(adapt)
   observer.observe(stage)
   panel.innerHTML = `<summary>空间锚点 <span data-anchor-state>停靠</span><span class="xyz"></span></summary>
+    <label class="relative-mode"><input type="checkbox" data-relative> 相对移动</label>
     <div class="anchor-coords">${['X', 'Y', 'Z'].map((axis, i) => `<label>${axis}<input type="number" value="" placeholder="—" min="-${LIMIT}" max="${LIMIT}" step="any" data-coordinate="${i}" aria-label="锚点 ${axis} 坐标（mm）"></label>`).join('')}</div>
     <label class="anchor-precision">精度 <select aria-label="锚点移动精度">${Object.entries(
       PRECISION,
@@ -77,6 +78,7 @@ export function anchorOverlay({
     <div class="anchor-coords anchor-config"><label>步长 mm<input type="number" min="0.1" max="10000" step="any" data-config="step" value="10"></label><label>速度 mm/s<input type="number" min="0.1" max="10000" step="any" data-config="speed" value="200"></label></div>
     <div class="anchor-options"><label><input type="checkbox" data-projection checked> 地面投影</label><label><input type="checkbox" data-axes> 三轴辅助线</label></div>`
   stage.append(panel)
+  const relative = panel.querySelector('[data-relative]')
   const coordinates = [...panel.querySelectorAll('[data-coordinate]')]
   const configs = [...panel.querySelectorAll('[data-config]')]
   const select = panel.querySelector('select')
@@ -115,11 +117,14 @@ export function anchorOverlay({
           .map((v, i) => 'XYZ'[i] + ' ' + Number(v.toFixed(2)))
           .join('  ')
       : ''
+    panel.classList.toggle('relative', relative.checked)
     coordinates.forEach((el, i) => {
       if (document.activeElement !== el)
-        el.value = anchor.position
-          ? Number(anchor.position.getComponent(i).toFixed(4))
-          : ''
+        el.value = relative.checked
+          ? 0
+          : anchor.position
+            ? Number(anchor.position.getComponent(i).toFixed(4))
+            : ''
     })
     configs.forEach((el) => {
       if (document.activeElement !== el) el.value = anchor[el.dataset.config]
@@ -134,14 +139,17 @@ export function anchorOverlay({
         el.value.trim() !== '' &&
         el.checkValidity() &&
         Number.isFinite(el.valueAsNumber)
-      )
-        onCoordinate(+el.dataset.coordinate, el.valueAsNumber)
-      else
-        el.value = anchor.position
-          ? Number(
-              anchor.position.getComponent(+el.dataset.coordinate).toFixed(4),
-            )
-          : ''
+      ) {
+        onCoordinate(+el.dataset.coordinate, el.valueAsNumber, relative.checked)
+        if (relative.checked) el.value = 0
+      } else
+        el.value = relative.checked
+          ? 0
+          : anchor.position
+            ? Number(
+                anchor.position.getComponent(+el.dataset.coordinate).toFixed(4),
+              )
+            : ''
     } else if (el.dataset.config) {
       if (el.value.trim() !== '' && el.checkValidity())
         onConfigure(el.dataset.config, el.valueAsNumber)
@@ -158,6 +166,9 @@ export function anchorOverlay({
     }
   })
   return {
+    setCamera(next) {
+      cam = next
+    },
     hideGuides() {
       groundDot.visible = heightLine.visible = false
       for (const line of axisLines) line.visible = false

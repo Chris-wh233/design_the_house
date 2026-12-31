@@ -329,7 +329,8 @@ function action(a) {
     if (a === 'empty') view.action('box')
     return
   }
-  if (dl.open) dl.close()
+  // The view picker becomes the return control without closing the dialog.
+  if (dl.open && a !== 'solo') dl.close()
   if (['plan', 'space', 'studio'].includes(a)) {
     if (a === mode) return
     if (a === 'space' && !d.confirmed) {

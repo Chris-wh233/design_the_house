@@ -79,6 +79,7 @@ with sync_playwright() as pw:
     if page.evaluate('!!document.pointerLockElement'):
         page.keyboard.press('Control')
         page.wait_for_function('()=>!document.pointerLockElement')
+    page.locator('[data-advanced]').click()
     page.locator('[data-tab=assist]').click()
     for w,h in sizes:
         resize(w,h)

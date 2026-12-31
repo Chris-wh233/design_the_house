@@ -191,6 +191,12 @@ export function flightTools({
   function sheet(name, force = false) {
     const target = el('[data-sheet=' + name + ']')
     const open = target.hidden || force
+    if (open && name !== 'settings') {
+      el('[data-extra]').hidden = false
+      const toggle = el('[data-advanced]')
+      toggle.setAttribute('aria-expanded', 'true')
+      toggle.textContent = '高级 ▴'
+    }
     for (const node of root.querySelectorAll('[data-sheet]'))
       node.hidden = node !== target || !open
     for (const btn of root.querySelectorAll('[data-tab]'))

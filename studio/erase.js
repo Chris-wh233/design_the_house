@@ -115,6 +115,10 @@ export function indexErase(m, cam, width, height) {
     cam.matrixWorldInverse,
   )
   const clip = (p) => new Vector4(p.x, p.y, p.z, 1).applyMatrix4(matrix)
+  const clipped = (q, den = 1) =>
+    cam.isOrthographicCamera
+      ? q.z <= -q.w + 1e-12 || q.z >= q.w
+      : q.w / den <= cam.near + 1e-8
   return eraseUnits(m).map((u) => {
     let left = Infinity,
       right = -Infinity,
@@ -123,7 +127,7 @@ export function indexErase(m, cam, width, height) {
       valid = true
     function add(p) {
       const q = clip(p)
-      if (!(q.w > cam.near + 1e-8)) {
+      if (clipped(q)) {
         valid = false
         return
       }
@@ -152,7 +156,7 @@ export function indexErase(m, cam, width, height) {
           .clone()
           .addScaledVector(b, t)
           .addScaledVector(a, t * t)
-        if (q.w / den <= cam.near + 1e-8) valid = false
+        if (clipped(q, den)) valid = false
         const x = ((1 + q.x / q.w) * width) / 2,
           y = ((1 - q.y / q.w) * height) / 2
         left = Math.min(left, x)
@@ -164,7 +168,8 @@ export function indexErase(m, cam, width, height) {
       function extrema(A, B, C, D, E, F) {
         roots(A * E - B * D, 2 * (A * F - C * D), B * F - C * E, visit)
       }
-      extrema(a.w, b.w, c.w, 2 * (1 - weight), 2 * (weight - 1), 1)
+      if (cam.isOrthographicCamera) extrema(a.z, b.z, c.z, a.w, b.w, c.w)
+      else extrema(a.w, b.w, c.w, 2 * (1 - weight), 2 * (weight - 1), 1)
       for (const k of ['x', 'y']) extrema(a[k], b[k], c[k], a.w, b.w, c.w)
       add(fn(hi))
     }
