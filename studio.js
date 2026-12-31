@@ -1,3 +1,10 @@
+import {
+  openProfiles,
+  generator,
+  pathFor,
+  profileFor,
+  resizeShape,
+} from './studio/form.js'
 import { partPanel } from './studio/part-panel.js'
 import { owner, faceOwner, unitFor, prune, unitOwner } from './studio/parts.js'
 import { orient, directions, changeProjection } from './studio/views.js'
@@ -92,11 +99,17 @@ export function studio(app, edit) {
     geometryIndex,
     guide,
     quick,
+    pickedLine,
+    pickedFace,
+    lastLine,
+    regions = [],
+    regionHover = null,
     mouse,
     validClick = false
   const m = () => app.d.draft
   let outline = null
   const objects = partPanel(app, showContact, () => {
+    pickedLine = pickedFace = null
     mode = 'pick'
     axis = editing = vertex = selected = origin = start = control = null
     choice = method = 0
@@ -388,6 +401,7 @@ export function studio(app, edit) {
   function confirmStroke(solid = null) {
     const p = initial()
     if (!stroke.active) {
+      pickedFace = null
       stroke.append(p, pixel(p))
       menu()
     } else {
@@ -847,6 +861,9 @@ export function studio(app, edit) {
     preview()
     const draft = m()
     const active = (i) => owner(draft, i) === objects.scope()
+    for (const region of regions) dispose(region)
+    regions = []
+    regionHover = null
     options = contours(
       draft.parts
         ? {
@@ -859,6 +876,8 @@ export function studio(app, edit) {
           }
         : draft,
     )
+    options = openProfiles(draft, options, objects.scope())
+    if (!options.length && mode === 'region') mode = 'pick'
     showObjects()
     choice = clamp(choice, 0, Math.max(0, options.length - 1))
     candidate()
@@ -916,12 +935,29 @@ export function studio(app, edit) {
     preview()
     menu()
   }
-  function candidate() {
+  function regionAt(e) {
+    if (!regions.length)
+      regions = options.map((f, i) => {
+        const mesh = new T.Mesh(
+          new T.BufferGeometry().setFromPoints(triangles(m(), f)),
+          new T.MeshBasicMaterial({ side: T.DoubleSide }),
+        )
+        mesh.userData.index = i
+        return mesh
+      })
+    return (
+      cast(e).intersectObjects(regions, false)[0]?.object.userData.index ?? null
+    )
+  }
+  function candidate(index = choice) {
     if (quick) dispose(quick)
     quick = null
-    if (!options[choice]) return
+    if (!options[index]) return
     let geo = new T.BufferGeometry().setFromPoints(
-      triangles(m(), { ...options[choice], method }),
+      triangles(m(), {
+        ...options[index],
+        method: index === choice ? method : 0,
+      }),
     )
     quick = new T.Mesh(
       geo,
@@ -995,25 +1031,28 @@ export function studio(app, edit) {
     )
     cube = $('.view-cube')
     cubePose.set(0, 0, 0, 0)
-    const hh = measuring
-      ? '量距'
-      : mode === 'endpoint'
-        ? '定位端点'
-        : mode === 'pick'
-          ? '选择'
-          : mode === 'paint'
-            ? '选择表面'
-            : mode === 'freehand'
-              ? '自由绘制'
-              : !start
-                ? '等待起点'
-                : control
-                  ? '等待终点'
-                  : mode === 'arc'
-                    ? '等待经过点'
-                    : mode === 'curve'
-                      ? '等待控制点'
-                      : '等待下一点'
+    const hh =
+      mode === 'region'
+        ? '选择填面区域'
+        : measuring
+          ? '量距'
+          : mode === 'endpoint'
+            ? '定位端点'
+            : mode === 'pick'
+              ? '选择'
+              : mode === 'paint'
+                ? '选择表面'
+                : mode === 'freehand'
+                  ? '自由绘制'
+                  : !start
+                    ? '等待起点'
+                    : control
+                      ? '等待终点'
+                      : mode === 'arc'
+                        ? '等待经过点'
+                        : mode === 'curve'
+                          ? '等待控制点'
+                          : '等待下一点'
     $('#hint').innerHTML =
       `<div class="axis"><b style="color:#b05632">X</b>　<b style="color:#517936">Y 高度</b>　<b style="color:#3969ae">Z</b>　·　mm</div><div class="float">${hh}${axis ? ' · 锁定 ' + axis.toUpperCase() + ' 轴' : ''}</div>`
     let draft = m(),
@@ -1021,6 +1060,22 @@ export function studio(app, edit) {
       f = draft.faces[selected]
     let html = `<h2>三维工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.curves?.length ?? 0} 曲线 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
     html += objects.panel(mode === 'pick')
+    const target = formTarget()
+    if (mode === 'pick' && currentPart()?.recipe)
+      html += B('dimensions', null, '修改尺寸', 'line wide')
+    if (target && !stroke.active && !flight)
+      html += B(
+        'solid',
+        null,
+        target.line
+          ? '线条粗细'
+          : target.face.form?.kind === 'tube'
+            ? '修改管径'
+            : '拉伸厚度',
+        'line wide',
+      )
+    if (!n && draft.edges.length && !draft.faces.length)
+      html += '<p class="mesh-note">未找到闭合区域，请检查端点缺口。</p>'
     const validFaces = model.children.filter((o) => o.isMesh).length
     const invalid = draft.faces.length - validFaces
     const ready = validFaces > 0 && !invalid
@@ -1030,7 +1085,7 @@ export function studio(app, edit) {
         ? `<p class="mesh-note">${validFaces} 个有效面 · 可入库或导出 GLB</p>`
         : '<p class="mesh-note">点线草稿 · 暂无有效面</p>'
     if (n)
-      html += `<div class="tip" style="margin-top:16px">闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 && !options[choice].sides ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
+      html += `<div class="tip" style="margin-top:16px">${B('region', null, '选区域', mode === 'region' ? 'on' : 'line')}闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 && !options[choice].sides ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
     const active = draft.curves?.find((c) => c.id === editing)
     if (active?.type === 'freehand')
       html +=
@@ -1256,6 +1311,7 @@ export function studio(app, edit) {
   function draw(p, closing = false) {
     if (!p) return toast('请旋转视角后再落笔')
     if (!start) {
+      pickedFace = null
       if (mode === 'line3' && (m().edges.length || m().curves?.length)) {
         const count = m().edges.length + (m().curves?.length ?? 0)
         app.commit(() => confirmPoint(p, true))
@@ -1289,6 +1345,8 @@ export function studio(app, edit) {
       })
     )
       return
+    pickedFace = null
+    lastLine = control ? m().curves.at(-1) : m().edges.at(-1)
     start = closing || same(origin, p) || mode !== 'line3' ? null : p.clone()
     if (!start) axis = null
     control = null
@@ -1320,6 +1378,17 @@ export function studio(app, edit) {
     overlay.updateFields()
   }
   function position(e) {
+    if (mode === 'region') {
+      const index = regionAt(e)
+      if (index === null) return false
+      choice = index
+      method = 0
+      mode = 'pick'
+      regionHover = null
+      candidate()
+      menu()
+      return true
+    }
     const picking = mode === 'pick' || mode === 'paint'
     const hit = picking
       ? cast(e).intersectObjects(
@@ -1367,6 +1436,12 @@ export function studio(app, edit) {
               : face
                 ? faceOwner(m(), face)
                 : null
+      pickedLine =
+        mode === 'pick' && j === null
+          ? (t?.curve ?? m().edges[t?.edges?.[0]])
+          : null
+      pickedFace =
+        j === null && face && faceOwner(m(), face) === id ? face : null
       if (mode === 'pick' && !objects.inside) {
         objects.pick(id, e.ctrlKey || e.metaKey)
         selected = editing = vertex = null
@@ -1492,7 +1567,13 @@ export function studio(app, edit) {
       return
     }
     if (measuring) tape.move(location(e)?.position.toArray())
-    else hover(e)
+    else if (mode === 'region') {
+      const index = regionAt(e)
+      if (regionHover !== index) {
+        regionHover = index
+        candidate(index)
+      }
+    } else hover(e)
   })
   canvas.addEventListener('pointerup', (e) => {
     if (dragging) {
@@ -1692,7 +1773,137 @@ export function studio(app, edit) {
     )
     return draw
   }
-  function shape(k) {
+  function currentPart() {
+    const id =
+      objects.inside ?? (objects.ids.size === 1 ? [...objects.ids][0] : null)
+    return m().parts?.find((p) => p.id === id)
+  }
+  function formTarget() {
+    const d = m()
+    if (mode === 'pick' && !objects.inside && objects.ids.size !== 1) return
+    if (
+      mode === 'pick' &&
+      pickedFace?.form &&
+      d.faces.includes(pickedFace) &&
+      faceOwner(d, pickedFace) === (objects.inside ?? [...objects.ids][0])
+    )
+      return { face: pickedFace }
+    if (
+      mode === 'pick' &&
+      pickedLine &&
+      owner(d, pickedLine.start ?? pickedLine[0]) ===
+        (objects.inside ?? [...objects.ids][0]) &&
+      (d.edges.includes(pickedLine) || d.curves?.includes(pickedLine))
+    )
+      return { line: pickedLine }
+    let face =
+      d.faces[selected] ?? (d.faces.includes(pickedFace) ? pickedFace : null)
+    if (
+      face &&
+      mode === 'pick' &&
+      faceOwner(d, face) !== (objects.inside ?? [...objects.ids][0])
+    )
+      face = null
+    if (!face && mode === 'pick' && currentPart()) {
+      const u = unitFor(d, new Set([currentPart().id]))
+      if (u.faces.length === 1) face = d.faces[u.faces[0]]
+    }
+    if (face) return face.form || !face.sweep ? { face } : null
+    const line =
+      mode === 'freehand'
+        ? d.curves?.find((c) => c.id === lastStroke)
+        : drawing()
+          ? lastLine
+          : null
+    if (line && (d.edges.includes(line) || d.curves?.includes(line)))
+      return { line }
+  }
+  function solidDialog({ face, line }) {
+    const tube = face?.form?.kind === 'tube' || !!line
+    const kind = tube ? 'tube' : 'extrude'
+    let path, build
+    try {
+      path =
+        face?.form?.path ?? (tube ? pathFor(m(), line) : profileFor(m(), face))
+      build = generator(kind, path)
+    } catch (e) {
+      return toast(e.message)
+    }
+    const value = face?.form?.value ?? (tube ? 16 : 40)
+    modal(
+      tube ? '线条粗细' : '拉伸厚度',
+      `<form id="solid-form">${field('amount', tube ? '直径' : '厚度 · 负值反向', value, tube ? 0.1 : -12000, 12000, 'any')}<input aria-label="拖动调整" type="range" style="width:100%" min="${tube ? 1 : -500}" max="500" value="${value}"><p role="alert"></p><button class="primary" type="submit">确认成形</button></form>`,
+    )
+    const form = $('#solid-form'),
+      [number, slider] = form.querySelectorAll('input'),
+      warning = form.querySelector('[role=alert]')
+    number.required = true
+    const draw = ghostPreview(form)
+    const sourceIndex = m().faces.indexOf(face)
+    const source =
+      face &&
+      model.children.find((o) => o.isMesh && o.userData.face === sourceIndex)
+    if (source) {
+      source.visible = false
+      form
+        .closest('dialog')
+        .addEventListener('close', () => (source.visible = true), {
+          once: true,
+        })
+    }
+    let result
+    form.oninput = (e) => {
+      if (e?.target === slider) number.value = slider.value
+      else slider.value = number.value
+      warning.textContent = ''
+      draw(null)
+      result = null
+      if (!form.checkValidity()) return
+      try {
+        const value = number.valueAsNumber
+        const mesh = build(value)
+        const id = face
+          ? faceOwner(m(), face)
+          : owner(m(), line.start ?? line[0])
+        result = {
+          ...meshFace(mesh, id),
+          color: face?.color ?? col,
+          form: { kind, path, value },
+        }
+        draw({ ...blank(), faces: [result] })
+      } catch (err) {
+        warning.textContent = err.message
+        result = null
+      }
+    }
+    form.oninput()
+    form.onsubmit = (e) => {
+      e.preventDefault()
+      if (!result) return
+      const index = face ? m().faces.indexOf(face) : m().faces.length
+      if (
+        index < 0 ||
+        !app.commit(() => {
+          m().faces[index] = result
+        })
+      )
+        return
+      $('dialog').close()
+      pickedLine = editing = vertex = null
+      pickedFace = result
+      selected = null
+      redraw()
+      changed()
+    }
+  }
+  function shape(k, part = null) {
+    const recipe = part?.recipe
+    if (part)
+      try {
+        resizeShape(m(), part)
+      } catch (e) {
+        return toast(e.message)
+      }
     const polygon = k === 'quad' || k === 'triangle'
     const flat = polygon || k === 'circle'
     const labels = polygon
@@ -1708,7 +1919,7 @@ export function studio(app, edit) {
       field(
         ['width', 'h', 'depth', 'fourth'][i],
         name,
-        polygon ? 400 : i ? 400 : 600,
+        recipe?.sizes[i] ?? (polygon ? 400 : i ? 400 : 600),
         5,
         12000,
         1,
@@ -1720,7 +1931,7 @@ export function studio(app, edit) {
           .map(
             (p) =>
               '<option ' +
-              (plane === p ? 'selected' : '') +
+              ((recipe?.plane ?? plane) === p ? 'selected' : '') +
               '>' +
               p +
               '</option>',
@@ -1728,7 +1939,7 @@ export function studio(app, edit) {
           .join('') +
         '</select></label>'
       : ''
-    const center = cursor.position?.toArray() ?? [0, 0, 0]
+    const center = recipe?.center ?? cursor.position?.toArray() ?? [0, 0, 0]
     const note = flat
       ? '以图形外接框中心定位。' +
         (k === 'quad' ? '按顺序输入四条边长，自动生成圆内接四边形。' : '')
@@ -1736,18 +1947,39 @@ export function studio(app, edit) {
         ? '以球心定位。'
         : '以底面中心定位，Y 为高度方向。'
     modal(
-      '添加' +
+      (part ? '修改' : '添加') +
         shapes.find((row) => row[0] === k)[2] +
         (flat ? ' · 二维面' : ''),
-      `<form id="shape-form"><p>${cursor.docked ? '原点' : '空间锚点'} · ${note}</p>${planes}${pair(...dims.slice(0, 2))}${dims.length > 2 ? pair(...dims.slice(2)) : ''}${pair(...['X', 'Y', 'Z'].map((c, i) => field(c, c, center[i], -60000, 60000, 'any', '')))}<p role="alert"></p><div class="actions"><button class="primary" type="submit">${icon('Plus')}添加到作品</button></div></form>`,
+      `<form id="shape-form"><p>${part ? '原位置' : cursor.docked ? '原点' : '空间锚点'} · ${note}</p>${planes}${pair(...dims.slice(0, 2))}${dims.length > 2 ? pair(...dims.slice(2)) : ''}${pair(...['X', 'Y', 'Z'].map((c, i) => field(c, c, center[i], -60000, 60000, 'any', '')))}<p role="alert"></p><div class="actions"><button class="primary" type="submit">${part ? '应用尺寸' : icon('Plus') + '添加到作品'}</button></div></form>`,
     )
     const form = $('#shape-form')
+    if (part) {
+      const hidden = model.children.filter(
+        (o) =>
+          o.isMesh && faceOwner(m(), m().faces[o.userData.face]) === part.id,
+      )
+      for (const o of hidden) o.visible = false
+      form.closest('dialog').addEventListener(
+        'close',
+        () => {
+          for (const o of hidden) o.visible = true
+        },
+        { once: true },
+      )
+    }
     const inputs = [...form.querySelectorAll('input')]
     inputs.forEach((el) => (el.required = true))
     const draw = ghostPreview(form)
     const warning = form.querySelector('[role=alert]')
     function apply(target, preview = false) {
       const values = inputs.map((el) => el.valueAsNumber)
+      if (part && !preview)
+        return resizeShape(target, part, {
+          shape: recipe.shape,
+          center: values.slice(-3),
+          sizes: values.slice(0, -3),
+          plane: form.querySelector('select')?.value ?? 'XZ',
+        })
       const build = preview ? shapeGeometry : primitive
       build(
         target,
@@ -1814,6 +2046,16 @@ export function studio(app, edit) {
   function action(a) {
     let [k, i, partId] = a.split(':')
     if (eraseSession || viewing) return
+    if (k === 'dimensions') {
+      const part = currentPart()
+      if (part?.recipe)
+        return shape(
+          part.recipe.shape === 'box' ? 'cube' : part.recipe.shape,
+          part,
+        )
+      return
+    }
+    if (k === 'solid') return formTarget() && solidDialog(formTarget())
     if (k === 'views') return viewMenu()
     if (k === 'orient') return changeView(i)
     if (k === 'solo') return inspectWork()
@@ -1984,6 +2226,7 @@ export function studio(app, edit) {
         app.commit(() => (m().faces[selected].color = col))
         break
       case 'next':
+        if (mode === 'region') mode = 'pick'
         choice = (choice + 1) % options.length
         method = 0
         break
@@ -1991,9 +2234,23 @@ export function studio(app, edit) {
         method = (method + 1) % 3
         break
       case 'fill':
-        app.commit(() =>
-          m().faces.push({ ...options[choice], method, color: col }),
+        if (mode === 'region') return toast('请先单击选定区域')
+        if (
+          !options[choice] ||
+          !triangles(m(), { ...options[choice], method }).length
         )
+          return toast('无法填面，请检查轮廓')
+        if (
+          !app.commit(() =>
+            m().faces.push({ ...options[choice], method, color: col }),
+          )
+        )
+          return
+        pickedLine = null
+        selected = null
+        pickedFace = m().faces.at(-1)
+        if (mode === 'pick' && !objects.inside)
+          objects.pick(faceOwner(m(), pickedFace), false)
         choice = method = 0
         toast('已生成表面')
         break
@@ -2038,6 +2295,9 @@ export function studio(app, edit) {
         dragging = false
         updateStroke()
         if (k !== 'pick' && !objects.inside) objects.reset()
+        pickedLine = pickedFace = null
+        if (mode === 'region') candidate()
+        if (k === 'end' && mode === 'region') mode = 'pick'
         if (k !== 'end') mode = k
         axis = editing = start = control = selected = vertex = null
         origin = null
@@ -2204,6 +2464,7 @@ export function studio(app, edit) {
       }
     },
     dispose() {
+      for (const region of regions) dispose(region)
       eraseSession?.()
       overlay.dispose()
       flight?.dispose()

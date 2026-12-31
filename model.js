@@ -267,6 +267,13 @@ export function primitive(m, shape, center, sizes, color, plane) {
   }[shape]
   const id = addPart(m, label + ' ' + ((m.parts?.length ?? 0) + 1))
   append(m, src, id)
+  m.parts.at(-1).recipe = {
+    shape,
+    center: [...center],
+    sizes:
+      shape === 'cyl' && sizes[2] === sizes[0] ? sizes.slice(0, 2) : [...sizes],
+    plane: plane ?? 'XZ',
+  }
   return id
 }
 export function shapeGeometry(m, shape, [x, y, z], sizes, color, plane = 'XZ') {

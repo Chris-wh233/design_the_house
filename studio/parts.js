@@ -11,7 +11,34 @@ export const parts = (m) =>
 export const owner = (m, i) => m.owners?.[i] ?? ROOT
 export const faceOwner = (m, f) =>
   f.sweep ? (f.owner ?? ROOT) : owner(m, f.ids[0])
+const xyz = (p) =>
+  Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)
+function validRecipe(r) {
+  return (
+    r &&
+    typeof r.shape === 'string' &&
+    xyz(r.center) &&
+    ['XZ', 'XY', 'YZ'].includes(r.plane) &&
+    Array.isArray(r.sizes) &&
+    r.sizes.length ===
+      { box: 3, cyl: 2, sphere: 1, triangle: 3, quad: 4, circle: 1 }[r.shape] &&
+    r.sizes.every((v) => Number.isFinite(v) && v > 0)
+  )
+}
 export function validParts(m) {
+  for (const { form, sweep } of m.faces)
+    if (
+      form !== undefined &&
+      (!sweep ||
+        !form ||
+        !['tube', 'extrude'].includes(form.kind) ||
+        !Number.isFinite(form.value) ||
+        !Array.isArray(form.path) ||
+        form.path.length < 2 ||
+        form.path.length > 1500 ||
+        !form.path.every(xyz))
+    )
+      return false
   if (m.version !== 3)
     return (
       m.owners === undefined &&
@@ -29,6 +56,7 @@ export function validParts(m) {
   for (const p of m.parts) {
     if (
       !p ||
+      (p.recipe !== undefined && !validRecipe(p.recipe)) ||
       typeof p.id !== 'string' ||
       !/^[a-z0-9]{1,32}$/.test(p.id) ||
       ids.has(p.id) ||
@@ -169,11 +197,17 @@ export function transform(m, ids, delta, copy) {
     groups = new Map()
   for (const p of [...m.parts])
     if (ids.has(p.id)) {
+      const recipe = p.recipe && {
+        ...structuredClone(p.recipe),
+        center: translate(p.recipe.center),
+      }
       if (!copy) {
+        if (recipe) p.recipe = recipe
         dest.set(p.id, p.id)
         continue
       }
       const id = addPart(m, p.name.slice(0, 60) + ' 副本')
+      if (recipe) m.parts.at(-1).recipe = recipe
       dest.set(p.id, id)
       if (p.group) {
         if (!groups.has(p.group)) groups.set(p.group, uid())
@@ -210,6 +244,7 @@ export function transform(m, ids, delta, copy) {
     if (f.sweep) {
       f.owner = dest.get(f.owner)
       f.sweep.vertices = f.sweep.vertices.map(translate)
+      if (f.form) f.form.path = f.form.path.map(translate)
     }
     if (copy) {
       reindex(f, remap)
