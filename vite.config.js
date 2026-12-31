@@ -25,6 +25,8 @@ const sources = [
   'tests/check-glb.mjs',
   'studio.js',
   'studio/erase.js',
+  'studio/marquee.js',
+  'tests/erase_browser.py',
   'tests/erase.test.mjs',
   'studio/anchor.js',
   'studio/snap.js',

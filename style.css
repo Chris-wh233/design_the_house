@@ -962,14 +962,14 @@ dialog::backdrop {
 .studio .tip [data-go="next"] { margin-left: 12px; }
 .studio #tools {
   --row-size: 57px;
-  height: calc(7 * var(--row-size) + 48px);
+  height: calc(8 * var(--row-size) + 48px);
   gap: 0;
   padding-block: 5px;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-.studio #tools .tool { height:min(var(--row-size),calc((100cqh - 202px) / 7)); min-height:36px; }
+.studio #tools .tool { height:min(var(--row-size),calc((100cqh - 202px) / 8)); min-height:36px; }
 .studio #tools [data-go="shapes"] { height:32px; min-height:32px; color:var(--g); background:#edf7f4; }
 @media (max-height: 800px) {
   .studio #tools { --row-size: 51px; }
@@ -1307,3 +1307,20 @@ dialog.manual::backdrop {background:transparent;backdrop-filter:none}
 .manual-list button kbd {margin:0;font-size:11px}
 .manual-menu>div:first-child:focus-within {border-color:var(--g)}
 .manual-list p {padding:12px;color:var(--muted)}
+.erasing header,.erasing main>:not(#stage),.erasing #stage>:not(canvas){visibility:hidden}
+dialog.erase-layer{inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;background:transparent;box-shadow:none;overflow:hidden}
+.erase-layer::backdrop{background:transparent;backdrop-filter:none}
+.erase-bar{position:absolute;top:5px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;border-radius:12px;background:white;padding:4px 10px;box-shadow:var(--shadow);font-size:13px;white-space:nowrap;z-index:2}
+.erase-bar strong{color:var(--g)}
+.erase-field{position:absolute;cursor:crosshair;touch-action:none;user-select:none}
+.erase-box{position:absolute;cursor:move;outline:1.5px dashed var(--g);background:#129d8812}
+.erase-box i{position:absolute;display:block;width:12px;height:12px;border:2px solid var(--g);border-radius:3px;background:white;transform:translate(-50%,-50%);top:50%;left:50%}
+.erase-box [data-grip^=n]{top:0}
+.erase-box [data-grip^=s]{top:100%}
+.erase-box [data-grip$=w]{left:0}
+.erase-box [data-grip$=e]{left:100%}
+[data-grip=n],[data-grip=s]{cursor:ns-resize}
+[data-grip=w],[data-grip=e]{cursor:ew-resize}
+[data-grip=ne],[data-grip=sw]{cursor:nesw-resize}
+[data-grip=nw],[data-grip=se]{cursor:nwse-resize}
+@media(max-width:480px){.erase-bar strong{display:none}.erase-bar{gap:3px;font-size:12px}}

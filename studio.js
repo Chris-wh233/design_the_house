@@ -1,3 +1,4 @@
+import { marquee } from './studio/marquee.js'
 import { Controls, configure } from './studio/bindings.js'
 import { ruler } from './ruler.js'
 import { sweep, sweepPath } from './studio/sweep.js'
@@ -417,6 +418,7 @@ export function studio(app, edit) {
       overlay.updateFields()
     },
   })
+  let eraseSession = null
   let flight = null
   const settings = { axis: 'Y', span: 1000, size: 240, angle: 1, rate: 30 }
   function enterFlight() {
@@ -503,6 +505,7 @@ export function studio(app, edit) {
     clearHover()
   })
   s.frame = () => {
+    if (eraseSession) return
     if (flight) return flight.frame()
     if (
       document.hidden ||
@@ -634,6 +637,7 @@ export function studio(app, edit) {
     const scroll = railEl.scrollTop
     railEl.innerHTML = rail(
       [
+        ['eraseBox', 'Eraser', '框擦', '框选擦除'],
         ['pick', 'MousePointer2', '选择'],
         ['endpoint', 'PlusCircle', '端点'],
         ['line3', 'PenLine', '直线'],
@@ -1388,6 +1392,27 @@ export function studio(app, edit) {
   }
   function action(a) {
     let [k, i] = a.split(':')
+    if (k === 'eraseBox') {
+      if (flight || paused || stroke.active || start || control)
+        return toast('请先完成或取消当前绘制，暂停的自由曲线需切回自由画笔')
+      if (measuring) {
+        measuring = false
+        tape.clear()
+        menu()
+      }
+      stopInput()
+      overlay.hideGuides()
+      if (quick) quick.visible = false
+      if (guide) guide.visible = false
+      helpers.visible = handle.visible = false
+      eraseSession = marquee(s, m(), () => {
+        eraseSession = null
+        if (quick) quick.visible = true
+        preview()
+        focusCanvas()
+      })
+      return
+    }
     if (k === 'measure') {
       measuring = !measuring
       tape.clear()
@@ -1678,6 +1703,7 @@ export function studio(app, edit) {
       if (e.key === 'Delete') remove()
     },
     dispose() {
+      eraseSession?.()
       overlay.dispose()
       flight?.dispose()
       flight = null
