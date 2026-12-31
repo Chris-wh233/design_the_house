@@ -1026,7 +1026,7 @@ dialog:has(.guide) { width: min(610px,94vw); }
   background:linear-gradient(#174943,#174943) center/2px 100% no-repeat,
              linear-gradient(#174943,#174943) center/100% 2px no-repeat;
 }
-.fp-marker { width:14px;height:14px;border:2px solid white;background:#d83831;border-radius:50%;box-shadow:0 0 0 4px #d838312b; }
+.fp-marker { width:18px;height:18px;border:3px solid #d83831;background:transparent;border-radius:50%;box-shadow:0 0 0 4px #d838312b; }
 .fp-marker.occluded { opacity:.65; border-style:dashed; }
 .fp-near {top:16px;right:16px;padding:12px 15px;max-width:48%;pointer-events:none;}
 .fp-near strong { color:#bf372e;margin-left:18px; }
@@ -1235,3 +1235,20 @@ dialog:has(.guide) { width: min(610px,94vw); }
 .fp:has(.fp-offset:not([hidden])) .fp-controls { max-height:calc(50% - 60px); }
 .fp-settings label:has([data-invert]) {display:flex;align-items:center;gap:4px}
 .fp [data-pointer] {color:var(--g);background:#e3f5ef}
+.fp-crossing,.fp-marker.crossed { background:#08a856; }
+.fp-crossing {
+  position:absolute; width:12px; height:12px; border:2px solid white;
+  border-radius:50%; pointer-events:none; transform:translate(-50%,-50%);
+}
+.fp-aim.crossed {
+  background:linear-gradient(#009c4d,#009c4d) center/3px 100% no-repeat,
+             linear-gradient(#009c4d,#009c4d) center/100% 3px no-repeat;
+}
+.fp-aim.coincident::after {
+  content:""; position:absolute; inset:3px; border:3px solid #d83831;
+  border-radius:50%; background:#08a856;
+}
+.fp-near [data-cross-info]:not([hidden]) {
+  display:block; margin-top:4px; padding:3px 8px; border-radius:6px;
+  color:#046838; background:#d7f8e6; font-weight:600;
+}

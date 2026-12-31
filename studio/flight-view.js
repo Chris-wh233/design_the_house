@@ -1,3 +1,4 @@
+import { crossingIndex } from './crossings.js'
 import { flightLook } from './look.js'
 import { bindings, Controls, configure } from './bindings.js'
 import { helix } from './sweep.js'
@@ -127,7 +128,7 @@ function miniMap(root, m, index, settings, focus, dirty) {
   )
   setAxis(settings.axis)
   resize()
-  function draw(p, dir, stroke, nearest, path, predicted, eye) {
+  function draw(p, dir, stroke, nearest, path, predicted, eye, contacts) {
     const size = canvas.clientWidth
     if (!size) return
     const ratio = Math.min(2, devicePixelRatio),
@@ -329,7 +330,13 @@ function miniMap(root, m, index, settings, focus, dirty) {
         ctx.lineTo(-6, -5)
         ctx.fill()
         ctx.restore()
-      } else dot(dx, dy, Math.hypot(dx, dy) < 10 ? 10 : 5, '#db4038')
+      } else {
+        ctx.beginPath()
+        ctx.arc(dx, dy, Math.hypot(dx, dy) < 10 ? 11 : 7, 0, Math.PI * 2)
+        ctx.lineWidth = 2.5
+        ctx.strokeStyle = '#db4038'
+        ctx.stroke()
+      }
     }
     dot(0, 0, 6, '#f18a24')
     if (vertical) {
@@ -337,6 +344,10 @@ function miniMap(root, m, index, settings, focus, dirty) {
       ctx.textAlign = 'center'
       ctx.font = 'bold 12px sans-serif'
       ctx.fillText(dir[axis.toLowerCase()] > 0 ? '•' : '×', 0, 4)
+    }
+    for (const { point } of contacts) {
+      const [cx, cy] = xy(point.toArray())
+      dot((cx - x) * s, (cy - y) * s, 4, '#08a856')
     }
     ctx.restore()
   }
@@ -368,6 +379,7 @@ export function flightView({
     settings,
     toast,
   )
+  pilot.crossings = crossingIndex(draft, index)
   const query = nearestIndex(draft, index)
   const root = document.createElement('div')
   root.className = 'fp'
@@ -386,7 +398,7 @@ export function flightView({
     <div class="fp-hover" hidden></div><div class="fp-selected" hidden></div>
     <div class="fp-forward" hidden></div><div class="fp-offset" hidden></div>
     <div class="fp-aim"></div><div class="fp-marker" hidden></div>
-    <section class="fp-near fp-card"><b>最近点</b><strong></strong><div></div><small></small></section>
+    <section class="fp-near fp-card"><b>最近点</b><strong></strong><div></div><small></small><output hidden data-cross-info></output></section>
     <div class="fp-controls fp-card">
       <div class="fp-primary"><strong>Enter 前进　U 回撤　I 恢复</strong><button data-exit>退出 Esc</button><button class="primary" data-finish>完成 Ctrl ↵</button></div>
       <div class="fp-position"></div>
@@ -413,6 +425,7 @@ export function flightView({
       ${field('fov', '视场角 °', 30, 120)}
       <label>网格 100 mm<select data-grid><option value="">关闭</option><option>XZ</option><option>XY</option><option>YZ</option><option>三面</option></select></label>
       <label><input type="checkbox" data-gradient>轨迹渐变</label>
+      <label><input type="checkbox" data-pause-cross>相交时自动暂停</label>
       <button data-pin>关键点 B</button>
       </div>
       <div class="fp-settings" data-sheet="settings" hidden>
@@ -431,6 +444,7 @@ export function flightView({
   const focus = () => root.focus({ preventScroll: true })
   settings.fov ??= 75
   settings.mouseSpeed ??= 0.16
+  el('[data-pause-cross]').checked = !!settings.pauseOnCrossing
   el('[data-invert]').checked = !!settings.invertY
   el('[data-mirror]').value = stroke.mirror ?? ''
   el('[data-gradient]').checked = !!stroke.gradient
@@ -450,6 +464,44 @@ export function flightView({
     pilot.pin()
     toast('已标记关键点，平滑时保留位置')
     focus()
+  }
+  const crossInfo = el('[data-cross-info]'),
+    crossDots = []
+  function showContacts(p) {
+    const hits = pilot.contacts
+    crossInfo.hidden = !hits.length
+    if (hits.length)
+      crossInfo.textContent = hits.at(-1).paused ? '已相交 · 已暂停' : '已相交'
+    const aim = el('.fp-aim')
+    aim.classList.toggle('crossed', !!hits.length)
+    aim.classList.toggle(
+      'coincident',
+      !!nearest &&
+        nearest.distanceTo(p) < 1e-6 &&
+        hits.some((h) => h.point.distanceTo(p) < 1e-6),
+    )
+    marker.classList.toggle(
+      'crossed',
+      !!nearest && hits.some((h) => h.point.distanceTo(nearest) < 1e-6),
+    )
+    for (const dot of crossDots) dot.hidden = true
+    let n = 0
+    for (const { point } of hits) {
+      if (nearest && point.distanceTo(nearest) < 1e-6) continue
+      const q = point.clone().project(eye)
+      if (!(Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1 && Math.abs(q.z) <= 1))
+        continue
+      if (!crossDots[n]) {
+        const dot = document.createElement('div')
+        dot.className = 'fp-crossing'
+        root.append(dot)
+        crossDots.push(dot)
+      }
+      const dot = crossDots[n++]
+      dot.hidden = false
+      dot.style.left = (1 + q.x) * 50 + '%'
+      dot.style.top = (1 - q.y) * 50 + '%'
+    }
   }
   const info = el('.fp-near'),
     marker = el('.fp-marker')
@@ -514,6 +566,8 @@ export function flightView({
         cursor.configure(k, field.valueAsNumber)
       else settings[k] = field.valueAsNumber
     }
+    if (field.matches('[data-pause-cross]'))
+      settings.pauseOnCrossing = field.checked
     if (field.matches('[data-invert]')) settings.invertY = field.checked
     if (field.matches('[data-direction]')) pilot.constrain(field.value)
     if (field.matches('[data-radius]') && field.checkValidity()) {
@@ -581,8 +635,9 @@ export function flightView({
         pilot.constrain('')
         pilot.pin()
         for (const p of points) {
-          pilot.path.append(p, pixel)
+          if (pilot.appendStep(p) === null) break
           pilot.pin()
+          if (pilot.pausedAtCrossing) break
         }
         cursor.locate(stroke.tip)
         frame()
@@ -729,7 +784,12 @@ export function flightView({
     }
   }
   function frame() {
-    pilot.tick(performance.now())
+    const now = performance.now()
+    while (pilot.contacts.length && pilot.contacts[0].until <= now) {
+      pilot.contacts.shift()
+      dirty = true
+    }
+    pilot.tick(now)
     const p = cursor.position
     const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight)
     const moved = !last.equals(p) || lastVersion !== pilot.path.version
@@ -800,9 +860,19 @@ export function flightView({
       info.querySelector('small').textContent = state
     } else info.querySelector('small').textContent = ''
     const dir = pilot.forward()
+    showContacts(p)
     view.render(dir)
     const predicted = tools.update(dir, nearest)
-    map.draw(p, dir, stroke, nearest, pilot.path, predicted, eye)
+    map.draw(
+      p,
+      dir,
+      stroke,
+      nearest,
+      pilot.path,
+      predicted,
+      eye,
+      pilot.contacts,
+    )
     el('.fp-position').textContent =
       (rear
         ? '回头观察 · '

@@ -32,6 +32,7 @@ export class Flight {
     this.target = null
     this.velocity = 0
     this.constraint = ''
+    this.contacts = []
     this.radius = 0
     this.rear = false
     settings.brake ??= 'slow'
@@ -63,6 +64,33 @@ export class Flight {
     if (r.p === this.path.tip) r.pinned = true
     this.path.version++
   }
+  appendStep(p) {
+    const start = this.stroke.tip
+    const hits = this.crossings?.scan(start, p, this.stroke.samples) ?? []
+    const pause = this.settings.pauseOnCrossing && hits.length > 0
+    const end = pause ? hits[0] : p
+    if (!this.cursor.locate(end) || !this.path.append(end, this.pixel)) {
+      this.cursor.locate(start)
+      this.keys.delete('enter')
+      this.warning('已到绘制范围或采样上限，请回撤或完成曲线')
+      return null
+    }
+    if (hits.length) {
+      const until = performance.now() + 1000
+      for (const point of pause ? [end] : hits.slice(-32))
+        this.contacts.push({ point, until, paused: !!pause })
+      if (this.contacts.length > 32)
+        this.contacts.splice(0, this.contacts.length - 32)
+    }
+    this.pausedAtCrossing = !!pause
+    if (pause) {
+      this.keys.delete('enter')
+      this.target = null
+      this.pin()
+      return start.distanceTo(end) / start.distanceTo(p)
+    }
+    return 1
+  }
   bend(distance) {
     const n = Math.ceil(Math.abs(distance / this.radius) / (Math.PI / 90))
     if (n + this.stroke.samples.length > MAX_SAMPLES) {
@@ -81,14 +109,13 @@ export class Flight {
         .applyQuaternion(half)
         .applyQuaternion(this.orientation)
       const p = this.stroke.tip.addScaledVector(dir, chord)
-      if (!this.cursor.locate(p) || !this.path.append(p, this.pixel)) {
-        this.cursor.locate(this.stroke.tip)
-        this.keys.delete('enter')
-        this.warning('已到绘制范围')
-        return false
-      }
+      const fraction = this.appendStep(p)
+      if (fraction === null) return false
       this.pin()
+      if (fraction < 1)
+        half.setFromAxisAngle(new Vector3(0, 1, 0), (angle * fraction) / 2)
       this.orientation.multiply(half).multiply(half).normalize()
+      if (this.pausedAtCrossing) return true
     }
     return true
   }
@@ -211,6 +238,9 @@ export class Flight {
   }
   seek(length) {
     this.target = null
+    this.crossings?.reset()
+    this.contacts.length = 0
+    this.pausedAtCrossing = false
     this.path.seek(length)
     this.cursor.locate(this.stroke.tip)
     if (this.path.length === 0) this.keys.delete('u')
@@ -238,12 +268,8 @@ export class Flight {
     const p = arrives
       ? target
       : this.stroke.tip.addScaledVector(this.forward(), distance)
-    if (!this.cursor.locate(p) || !this.path.append(p, this.pixel)) {
-      this.cursor.locate(this.stroke.tip)
-      this.keys.delete('enter')
-      this.warning('已到绘制范围或采样上限，请回撤或完成曲线')
-      return false
-    }
+    if (this.appendStep(p) === null) return false
+    if (this.pausedAtCrossing) return true
     if (target && distance >= remaining - 1e-7) {
       this.target = null
       if (this.settings.brake !== 'free') {

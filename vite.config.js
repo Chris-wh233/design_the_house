@@ -27,6 +27,7 @@ const sources = [
   'studio/sweep.js',
   'tests/sweep.test.mjs',
   'studio/flight.js',
+  'studio/crossings.js', 'tests/crossings.test.mjs', 'tests/crossings-stress.mjs', 'tests/crossings_browser.py',
   'studio/look.js',
   'tests/look_browser.py',
   'tests/look.test.mjs',

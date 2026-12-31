@@ -100,6 +100,7 @@ with sync_playwright() as pw:
     assert not page.locator('.fp-selected').is_visible()
     kb.press('a')
     mouse.dblclick(640+410*math.tan(math.radians(1))/math.tan(math.radians(37.5)),410)
+    page.wait_for_function("document.querySelector('.fp-position').innerText.includes('11.31°')", timeout=4000)
     assert page.locator('.fp-selected').is_visible() and '11.31°' in hud.inner_text(),hud.inner_text()
     assert state()==before
     print('selection, F and aim OK')

@@ -74,7 +74,7 @@ export function advance(budget, remaining, mode) {
 
 // A ray may encounter two points on the same curve, including a point
 // coincident with the eye. Offer both roots for forward-distance filtering.
-function predictCurve(ray, fn, offer) {
+export function predictCurve(ray, fn, offer) {
   const { origin, direction } = ray
   if (fn.radialParameter) {
     const delta = fn.center.clone().sub(origin)
