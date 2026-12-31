@@ -101,10 +101,15 @@ export function expand(m, ids) {
       .filter((p) => ids.has(p.id) && p.group)
       .map((p) => p.group),
   )
+  const valid = new Set(parts(m).map((p) => p.id))
   return new Set(
-    parts(m)
-      .filter((p) => ids.has(p.id) || groups.has(p.group))
-      .map((p) => p.id),
+    [...ids]
+      .filter((id) => valid.has(id))
+      .concat(
+        parts(m)
+          .filter((p) => groups.has(p.group))
+          .map((p) => p.id),
+      ),
   )
 }
 export function group(m, ids, join) {
@@ -182,15 +187,18 @@ export function append(m, src, id) {
     m.faces.push(face)
   }
 }
-export function transform(m, ids, delta, copy) {
+export function transform(m, ids, delta, copy, affine = null) {
   upgrade(m)
   if (!delta.every(Number.isFinite)) throw Error('请输入有效位移')
-  const translate = (p) =>
-    p.map((v, i) => {
-      const n = v + delta[i]
-      if (!Number.isFinite(n) || Math.abs(n) > 1e6) throw Error('超出坐标范围')
-      return n
-    })
+  const translate =
+    affine?.map ??
+    ((p) =>
+      p.map((v, i) => {
+        const n = v + delta[i]
+        if (!Number.isFinite(n) || Math.abs(n) > 1e6)
+          throw Error('超出坐标范围')
+        return n
+      }))
   const unit = unitFor(m, ids),
     map = new Map(),
     dest = new Map(),
@@ -202,7 +210,14 @@ export function transform(m, ids, delta, copy) {
         center: translate(p.recipe.center),
       }
       if (!copy) {
-        if (recipe) p.recipe = recipe
+        if (recipe && affine) {
+          if (affine.aligned && (affine.uniform || recipe.shape === 'box')) {
+            recipe.sizes = recipe.sizes.map(
+              (v, i) => v * (affine.uniform ? affine.s[0] : affine.s[i]),
+            )
+            p.recipe = recipe
+          } else delete p.recipe
+        } else if (recipe) p.recipe = recipe
         dest.set(p.id, p.id)
         continue
       }
@@ -244,7 +259,11 @@ export function transform(m, ids, delta, copy) {
     if (f.sweep) {
       f.owner = dest.get(f.owner)
       f.sweep.vertices = f.sweep.vertices.map(translate)
-      if (f.form) f.form.path = f.form.path.map(translate)
+      if (f.form && affine && !affine.uniform) delete f.form
+      if (f.form) {
+        f.form.path = f.form.path.map(translate)
+        if (affine) f.form.value *= affine.s[0]
+      }
     }
     if (copy) {
       reindex(f, remap)

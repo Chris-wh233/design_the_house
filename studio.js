@@ -5,6 +5,7 @@ import {
   profileFor,
   resizeShape,
 } from './studio/form.js'
+import { handles } from './studio/handles.js'
 import { partPanel } from './studio/part-panel.js'
 import { owner, faceOwner, unitFor, prune, unitOwner } from './studio/parts.js'
 import { orient, directions, changeProjection } from './studio/views.js'
@@ -307,6 +308,7 @@ export function studio(app, edit) {
             e.clientY - b.top,
             geometryIndex,
             mode === 'pick' ? objects.inside : null,
+            objects.hidden,
           )
         : []
     if (hits.length > 1) {
@@ -823,6 +825,8 @@ export function studio(app, edit) {
     ctrl.update()
   }
   function reset() {
+    objects.hidden.clear()
+    objects.locked.clear()
     if (!objects.inside || !m().parts?.some((p) => p.id === objects.inside))
       objects.reset()
     measuring = false
@@ -843,9 +847,24 @@ export function studio(app, edit) {
     clearHover()
     if (model) dispose(model)
     geometryIndex = curveIndex(m())
-    model = modelGroup(m(), true, selected, geometryIndex)
+    const visible = (i) => !objects.hidden.has(owner(m(), i))
+    const shown = objects.hidden.size
+      ? {
+          ...m(),
+          edges: m().edges.filter(([a]) => visible(a)),
+          curves: m().curves?.filter((c) => visible(c.start)),
+          faces: m().faces.map((f) =>
+            objects.hidden.has(faceOwner(m(), f)) ? { ids: [] } : f,
+          ),
+        }
+      : m()
+    model = modelGroup(shown, true, selected, geometryIndex)
     world.add(model)
-    let g = new T.BufferGeometry().setFromPoints(m().points.map(V))
+    let g = new T.BufferGeometry().setFromPoints(
+      m()
+        .points.filter((_, i) => visible(i))
+        .map(V),
+    )
     let ps = new T.Points(
       g,
       new T.PointsMaterial({
@@ -876,7 +895,9 @@ export function studio(app, edit) {
           }
         : draft,
     )
-    options = openProfiles(draft, options, objects.scope())
+    options = objects.protectedPart(objects.scope())
+      ? []
+      : openProfiles(draft, options, objects.scope())
     if (!options.length && mode === 'region') mode = 'pick'
     showObjects()
     choice = clamp(choice, 0, Math.max(0, options.length - 1))
@@ -1061,7 +1082,11 @@ export function studio(app, edit) {
     let html = `<h2>三维工坊<small>${draft.points.length} 点 · ${draft.edges.length} 边 · ${draft.curves?.length ?? 0} 曲线 · ${draft.faces.length} 面</small></h2>${nameField(draft.name, 'name', '作品名称')}`
     html += objects.panel(mode === 'pick')
     const target = formTarget()
-    if (mode === 'pick' && currentPart()?.recipe)
+    if (
+      mode === 'pick' &&
+      currentPart()?.recipe &&
+      !objects.protectedPart(currentPart().id)
+    )
       html += B('dimensions', null, '修改尺寸', 'line wide')
     if (target && !stroke.active && !flight)
       html += B(
@@ -1076,14 +1101,19 @@ export function studio(app, edit) {
       )
     if (!n && draft.edges.length && !draft.faces.length)
       html += '<p class="mesh-note">未找到闭合区域，请检查端点缺口。</p>'
-    const validFaces = model.children.filter((o) => o.isMesh).length
+    const validFaces =
+      model.children.filter((o) => o.isMesh).length +
+      draft.faces.filter(
+        (f) =>
+          objects.hidden.has(faceOwner(draft, f)) && triangles(draft, f).length,
+      ).length
     const invalid = draft.faces.length - validFaces
     const ready = validFaces > 0 && !invalid
     html += invalid
       ? `<p class="mesh-note warning" role="alert">${invalid} 个面无法三角化。请检查重合点、交叉轮廓或撤销上次编辑。仍可导出 .zj 备份。</p>`
       : ready
-        ? `<p class="mesh-note">${validFaces} 个有效面 · 可入库或导出 GLB</p>`
-        : '<p class="mesh-note">点线草稿 · 暂无有效面</p>'
+        ? `<p class="mesh-note">${validFaces} 个有效面 · GLB 仅导出表面</p>`
+        : '<p class="mesh-note">点线可入库 · 摆放和 GLB 需要面</p>'
     if (n)
       html += `<div class="tip" style="margin-top:16px">${B('region', null, '选区域', mode === 'region' ? 'on' : 'line')}闭合轮廓 ${choice + 1} / ${options.length} · ${n} 边${options.length > 1 ? B('next', null, '下一个', 'line') : ''}${n === 4 && !options[choice].sides ? B('method', null, ['对角线 A', '对角线 B', '双线性曲面'][method], 'line wide') : ''}${B('fill', 'Check', '确认填面', 'primary wide')}</div>`
     const active = draft.curves?.find((c) => c.id === editing)
@@ -1208,7 +1238,7 @@ export function studio(app, edit) {
         '存入作品库',
         'primary wide',
         '存入作品库',
-        !ready,
+        !ready && (!draft.points.length || !!draft.faces.length),
       ),
     )
     app.history()
@@ -1422,6 +1452,7 @@ export function studio(app, edit) {
           e.clientY - b.top,
           geometryIndex,
           objects.inside,
+          objects.hidden,
         )[0]
       }
       let j = mode === 'pick' && t?.rank === 0 ? t.id : null
@@ -1780,6 +1811,7 @@ export function studio(app, edit) {
   }
   function formTarget() {
     const d = m()
+    if ([...objects.ids].some(objects.protectedPart)) return
     if (mode === 'pick' && !objects.inside && objects.ids.size !== 1) return
     if (
       mode === 'pick' &&
@@ -2064,12 +2096,39 @@ export function studio(app, edit) {
       toast('请先选择物体并进入内部，再上色')
       return action('pick')
     }
+    if (
+      objects.protectedPart(objects.scope()) &&
+      ['endpoint', 'curve', 'arc', 'line3', 'freehand', 'paint'].includes(k)
+    )
+      return toast('画笔物体已隐藏或锁定，请先显示并解锁，或新建物体')
     if (k === 'part' && !boxing) {
       if (flight || paused || stroke.active || start || control)
         return toast('请先完成或取消当前笔画')
       if (measuring) {
         measuring = false
         tape.clear()
+      }
+      if (
+        i === 'fine' &&
+        objects.ids.size &&
+        ![...objects.ids].some(objects.protectedPart)
+      ) {
+        stopInput()
+        return handles(
+          s,
+          m(),
+          objects.ids,
+          cursor.position,
+          objects.hidden,
+          [model, outline, quick],
+          (data) => {
+            if (!app.commit(() => (app.d.draft = data))) return false
+            pickedLine = pickedFace = null
+            cursor.snapTarget = null
+            redraw()
+            return true
+          },
+        )
       }
       return objects.act(i, partId)
     }
@@ -2133,11 +2192,17 @@ export function studio(app, edit) {
         },
         boxing ? (i === 'split' ? '分离部件' : '框选物体') : '',
         boxing
-          ? (all, hits) => objects.boxFilter(all, hits, i === 'split')
+          ? (all, hits) =>
+              objects.boxFilter(
+                all,
+                hits.filter((u) => !objects.protectedPart(unitOwner(draft, u))),
+                i === 'split',
+              )
           : objects.inside
             ? (all, hits) =>
                 hits.filter((u) => unitOwner(draft, u) === objects.inside)
-            : undefined,
+            : (_, hits) =>
+                hits.filter((u) => !objects.protectedPart(unitOwner(draft, u))),
       )
       return
     }
@@ -2267,15 +2332,17 @@ export function studio(app, edit) {
         return remove()
       case 'saveModel': {
         if (
-          !m().faces.length ||
+          (!m().faces.length && !m().points.length) ||
           !m().faces.every((f) => triangles(m(), f).length)
         )
           return toast('请先创建有效表面')
         let copy = structuredClone(m())
         copy.id = uid()
-        if (!app.commit(() => app.d.assets.push(copy))) return
+        if (!app.commit(() => app.d.assets.push(copy), false, true))
+          return toast('入库未保存，请导出 .zj 备份')
         toast('作品已入库')
-        app.openLibrary()
+        if (copy.faces.length) app.openLibrary()
+        else app.manage()
         return
       }
       default:

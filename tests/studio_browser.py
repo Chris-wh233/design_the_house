@@ -560,7 +560,7 @@ with sync_playwright() as pw:
     page.wait_for_function("JSON.parse(localStorage['roomdraft.v1']).name==='stress'")
     click('studio')
     assert page.locator('[data-go=glb]').is_disabled()
-    assert page.locator('[data-go=saveModel]').is_disabled()
+    assert page.locator('[data-go=saveModel]').is_enabled()  # 点线作品可独立入库
     before=state()
     perf=canvas.evaluate("""async el=>{
       const bounds=el.getBoundingClientRect(),times=[],frames=[]

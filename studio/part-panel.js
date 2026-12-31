@@ -3,6 +3,7 @@ import { uid } from '../geometry.js'
 import { eraseDraft } from './erase.js'
 import {
   ROOT,
+  upgrade,
   parts,
   expand,
   unitFor,
@@ -18,6 +19,10 @@ import {
 
 export function partPanel(app, showContact, changed) {
   const draft = () => app.d.draft
+  const hidden = new Set(),
+    locked = new Set()
+  let collapsed = false
+  const protectedPart = (id) => hidden.has(id) || locked.has(id)
   let selection = new Set(),
     inside = null
   function select(ids) {
@@ -67,13 +72,13 @@ export function partPanel(app, showContact, changed) {
     const rows = list
       .map(
         (p) =>
-          `<button data-go="part:toggle:${p.id}" aria-pressed="${selection.has(p.id)}"><span>${esc(p.name)}</span>${p.group ? ' · 组' : ''}</button>`,
+          `<button data-go="part:toggle:${p.id}" aria-pressed="${selection.has(p.id)}"><span>${hidden.has(p.id) ? '隐 · ' : ''}${locked.has(p.id) ? '锁 · ' : ''}${esc(p.name)}</span>${p.group ? ' · 组' : ''}</button>`,
       )
       .join('')
-    return `<section class="part-list"><div class="part-bar"><span>物体 · 已选 ${n}</span>${btn('box', '框选')}${common}</div>
-     <div class="part-rows">${rows}</div>
+    return `<section class="part-list"><div class="part-bar"><span>物体 · ${n}</span>${btn('fold', collapsed ? '展开' : '收起')}${btn('box', '框选')}${common}</div>
+     <div class="part-rows" ${collapsed ? 'hidden' : ''}>${rows}</div>
      <div class="part-ops">${btn('enter', '进入内部', n !== 1)}${btn('move', '移动', !n)}${btn('copy', '复制', !n)}${btn('delete', '删除', !n)}
-     ${btn('group', '编组', n < 2)}${btn('ungroup', '解组', !list.some((p) => selection.has(p.id) && p.group))}${btn('connect', '连接', n !== 2)}${btn('clear', '清空选择', !n)}</div></section>`
+     ${btn('group', '编组', n < 2)}${btn('ungroup', '解组', !list.some((p) => selection.has(p.id) && p.group))}${btn('connect', '连接', n !== 2)}${btn('clear', '清空选择', !n)}${btn('fine', '精细调整', !n)}${btn('rename', '改名', n !== 1)}${btn('hide', '隐藏', !n)}${btn('isolate', '只看所选', !n)}${btn('lock', '锁定', !n)}${hidden.size || locked.size ? btn('restore', '显示并解锁') : ''}</div></section>`
   }
   function commit(fn, next, requireSave = false) {
     const m = draft()
@@ -94,6 +99,48 @@ export function partPanel(app, showContact, changed) {
   function act(action, id) {
     const m = draft(),
       ids = new Set(selection)
+    if (action === 'fold') {
+      collapsed = !collapsed
+      return changed()
+    }
+    if (action === 'restore') {
+      hidden.clear()
+      locked.clear()
+      reset()
+      return changed()
+    }
+    if (['hide', 'isolate', 'lock'].includes(action) && ids.size) {
+      if (action === 'isolate') {
+        hidden.clear()
+        for (const p of parts(m)) if (!ids.has(p.id)) hidden.add(p.id)
+      } else for (const id of ids) (action === 'hide' ? hidden : locked).add(id)
+      reset()
+      return changed()
+    }
+    if (
+      !['new', 'toggle', 'clear', 'all'].includes(action) &&
+      [...ids].some(protectedPart)
+    )
+      return toast('请先显示并解锁所选物体')
+    if (action === 'rename' && ids.size === 1) {
+      const id = [...ids][0]
+      modal(
+        '物体改名',
+        '<form id="rename-part"><input required maxlength="64"><button class="primary">保存名称</button></form>',
+      )
+      const input = $('#rename-part input')
+      input.value = parts(m).find((p) => p.id === id).name
+      $('#rename-part').onsubmit = (e) => {
+        e.preventDefault()
+        if (!input.value.trim()) return
+        $('dialog').close()
+        commit((d) => {
+          upgrade(d)
+          d.parts.find((p) => p.id === id).name = input.value.trim()
+        })
+      }
+      return
+    }
     if (action === 'new') {
       const name = '物体 ' + (parts(m).length + 1)
       modal(
@@ -239,6 +286,9 @@ export function partPanel(app, showContact, changed) {
   }
   return {
     panel,
+    hidden,
+    locked,
+    protectedPart,
     reset,
     select,
     scope,

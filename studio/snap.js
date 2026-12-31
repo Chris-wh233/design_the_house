@@ -67,8 +67,20 @@ function projectBlocks(index, cam, w, h, project) {
     }
   index.pose = pose
 }
-export function candidatesAt(m, cam, w, h, x, y, index, scope = null) {
-  const inside = (i) => !scope || !m.owners || m.owners[i] === scope
+export function candidatesAt(
+  m,
+  cam,
+  w,
+  h,
+  x,
+  y,
+  index,
+  scope = null,
+  hidden = null,
+) {
+  const inside = (i) =>
+    !hidden?.has(m.owners?.[i] ?? 'base') &&
+    (!scope || !m.owners || m.owners[i] === scope)
   cam.updateMatrixWorld()
   const mouse = new Vector2(x, y),
     hits = [],

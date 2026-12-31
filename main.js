@@ -1,3 +1,4 @@
+import { library, archive } from './library.js'
 import { showHelp } from './help.js'
 import { validParts } from './studio/parts.js'
 import { validCurves } from './studio/curves.js'
@@ -88,6 +89,10 @@ const app = {
   head,
   confirm,
   openLibrary,
+  manage,
+  refreshStore() {
+    if (mode === 'space') view.reset()
+  },
 }
 function save() {
   if (locked || conflict) return head()
@@ -247,14 +252,20 @@ function newDialog() {
     `<p>可以从空白画布起笔，也可以先输入第一间房的尺寸。当前户型与摆放会被替换，建议先导出备份。作品库与工坊草稿会保留。</p>${nameField(d.name, 'newname', '项目名称')}${pair(field('width', '面宽', 6000, 800, 60000), field('depth', '进深', 4200, 800, 60000))}${pair(field('height', '层高', 2800, 2200, 8000), field('thick', '墙厚', 160, 50, 600))}<div class="actions">${B('empty', 'FilePlus2', '空白画布', 'line')}${B('rect', 'RectangleHorizontal', '创建矩形房间', 'primary')}</div>`,
   )
 }
-function replace(data, next = 'plan') {
+function replace(data, next = 'plan', requireSave = false) {
   if (
-    !commit(() => {
-      d = data
-      rs = roomsFor(d)
-    })
-  )
+    !commit(
+      () => {
+        d = data
+        rs = roomsFor(d)
+      },
+      false,
+      requireSave,
+    )
+  ) {
+    rs = roomsFor(d)
     return false
+  }
   go(next)
   return true
 }
@@ -265,21 +276,36 @@ function startDraft(action) {
 }
 function openLibrary() {
   if (d.confirmed && rs.length) return go('space', 'store')
-  const rows = d.assets
-    .map(
-      (a) =>
-        `<div class="row"><span>${esc(a.name)}</span><small>${B('edit:' + a.id, 'SquarePen', '编辑副本', 'line')}</small></div>`,
-    )
-    .join('')
-  modal(
-    '作品库',
-    `${rows || '<p>暂无作品</p>'}<div class="actions">${B('examples', 'Armchair', '示例')}${rs.length ? B('houseStore', 'Box', '确认户型并摆放', 'primary') : B('plan', 'LayoutDashboard', '户型绘制', 'line')}</div>`,
+  manage()
+}
+function manage() {
+  library(
+    app,
+    `<div class="actions">${B('versions', null, '项目版本', 'line')}${B('takeAsset', null, '从 .zj 复制', 'line')}${B('examples', 'Armchair', '示例')}${rs.length ? B('houseStore', 'Box', '确认户型并摆放', 'primary') : B('plan', 'LayoutDashboard', '户型绘制', 'line')}</div>`,
   )
+}
+function takeAsset() {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = '.zj'
+  const current = d
+  input.onchange = async () => {
+    try {
+      const f = input.files[0]
+      if (!f) return
+      if (f.size > projectLimit) throw Error()
+      const source = read(JSON.parse(await f.text()))
+      if (current === d) library(app, '', source.assets)
+    } catch {
+      toast('文件无效，当前项目未改变')
+    }
+  }
+  input.click()
 }
 function file() {
   modal(
     '项目管理',
-    `${nameField(d.name, 'title', '项目名称')}<div class="menu">${B('new', 'FilePlus2', '新建户型')}${B('load', 'FolderOpen', '导入项目文件')}${B('export', 'FileJson', '导出项目备份 (.zj)')}${B('examples', 'House', '示例')}${B('projectNew', 'FilePlus2', '新建项目')}<a href="./roomdraft-source.zip" download>${icon('FileCode2')}下载项目源码</a></div><p>自动保存只保留当前浏览器中的一份设计。换设备或新建项目前请导出备份。</p>`,
+    `${nameField(d.name, 'title', '项目名称')}<div class="menu">${B('new', 'FilePlus2', '新建户型')}${B('load', 'FolderOpen', '导入项目文件')}${B('export', 'FileJson', '导出项目备份 (.zj)')}${B('examples', 'House', '示例')}${B('versions', 'FolderOpen', '项目与版本')}${B('projectNew', 'FilePlus2', '新建项目')}<a href="./roomdraft-source.zip" download>${icon('FileCode2')}下载项目源码</a></div><p>自动保存仅限当前项目。切换前请保存版本，换设备请导出 .zj。</p>`,
   )
 }
 function help() {
@@ -312,6 +338,9 @@ function action(a) {
       'store',
       'new',
       'useDemo',
+      'versions',
+      'manage',
+      'takeAsset',
       'projectEmpty',
       'load',
       'newDraft',
@@ -366,8 +395,15 @@ function action(a) {
     return
   }
   if (a.startsWith('confirm:')) return confirm(a.split(':')[1])
+  if (a === 'manage') return manage()
+  if (a === 'takeAsset') return takeAsset()
+  if (a === 'versions')
+    return archive(app, (data) =>
+      replace(data, data.walls.length ? 'plan' : 'studio', true),
+    )
   if (a === 'store') return openLibrary()
-  if (a === 'houseStore') return confirm('space', 'store')
+  if (a === 'houseStore')
+    return d.confirmed ? go('space', 'store') : confirm('space', 'store')
   if (a === 'examples')
     return modal(
       '示例',
@@ -376,7 +412,7 @@ function action(a) {
   if (a === 'projectNew')
     return modal(
       '新建项目',
-      `<p>将替换当前户型、摆放、作品库和草稿。请先导出需要保留的项目。</p><div class="actions">${B('close', null, '取消')}${B('projectEmpty', 'FilePlus2', '新建空白项目', 'primary')}</div>`,
+      `<p>将替换当前户型、摆放、作品库和草稿。请先保存版本或导出备份。</p><div class="actions">${B('versions', null, '保存版本', 'line')}${B('close', null, '取消')}${B('projectEmpty', 'FilePlus2', '新建空白项目', 'primary')}</div>`,
     )
   if (a === 'projectEmpty') return replace(base(), 'studio')
   if (a.startsWith('replaceDraft:')) return startDraft(a.slice(13))

@@ -1361,3 +1361,13 @@ dialog.preview-form::backdrop, .view-only dialog::backdrop {background:transpare
 .part-rows {flex-direction:column;max-height:138px;overflow:auto;background:#f3f7f6;padding:4px;border-radius:9px}
 .part-rows button {width:100%;flex:none}
 .part-rows [aria-pressed=true] {color:#086480;background:#d3ecf6}
+.part-rows[hidden], #precision [hidden]{display:none}
+#catalog,#versions {max-height:48vh;overflow:auto;margin:14px 0}
+#catalog article,#versions article{padding:12px 0;border-bottom:1px solid #dce7e4;overflow-wrap:anywhere}
+#catalog article{display:flex;gap:12px}
+#catalog canvas{background:#edf4f1;border-radius:12px;width:72px;height:72px;flex:none}
+#catalog small,#versions small{display:block;margin:5px 0;color:#536c68}
+#catalog button,#versions button{font-size:12px;padding:0 6px;height:28px;color:#096956}
+#catalog button:hover,#versions button:hover{background:#ebf6f4}
+#asset-name,#version,#precision {display:grid;gap:12px}
+#precision [role=alert]{color:#af402a}
