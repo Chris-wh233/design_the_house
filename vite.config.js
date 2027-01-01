@@ -19,6 +19,7 @@ const sources = [
   'tests/help_browser.py',
   'tests/entry_browser.py',
   'tests/pan_browser.py',
+  'tests/grip_browser.py',
   'tests/help.test.mjs',
   'ui.js',
   'plan.js',

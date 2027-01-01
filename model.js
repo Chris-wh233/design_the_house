@@ -447,6 +447,10 @@ export function fitDraft(m, index) {
 export function moveVertex(m, id, axis, value) {
   const p = m.points[id].slice()
   p[axis] = value
+  return moveVertexTo(m, id, p)
+}
+// Validate all three coordinates together, including shared surface boundaries.
+export function moveVertexTo(m, id, p) {
   const points = m.points.slice()
   points[id] = p
   const rebuild = []

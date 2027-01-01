@@ -42,6 +42,7 @@ import { anchorOverlay } from './studio/overlay.js'
 import { blank, uid, clamp } from './geometry'
 import {
   moveVertex,
+  moveVertexTo,
   fitDraft,
   V,
   colors,
@@ -545,6 +546,7 @@ export function studio(app, edit) {
     focusCanvas()
   }
   const stopInput = () => {
+    finishGrip()
     freeKeys.clear()
     flight?.stop()
     rewind.stop()
@@ -1500,10 +1502,182 @@ export function studio(app, edit) {
     changed()
     return true
   }
+  // Object selection stays separate from editing the geometry inside it.
+  let grip = null
+  const gripDot = new T.Mesh(
+    new T.SphereGeometry(1, 12, 8),
+    new T.MeshBasicMaterial({
+      color: 0xffb532,
+      transparent: true,
+      depthTest: false,
+    }),
+  )
+  gripDot.renderOrder = 9
+  gripDot.visible = false
+  world.add(gripDot)
+  function gripAt(e) {
+    if (
+      mode !== 'pick' ||
+      !objects.inside ||
+      measuring ||
+      flight ||
+      e.shiftKey ||
+      e.ctrlKey ||
+      e.metaKey
+    )
+      return null
+    cam.updateMatrixWorld()
+    const r = canvas.getBoundingClientRect()
+    const q = new T.Vector3()
+    const distance = (p) => {
+      q.copy(p).project(cam)
+      if (q.z < -1 || q.z > 1) return Infinity
+      return Math.hypot(
+        ((q.x + 1) * r.width) / 2 + r.left - e.clientX,
+        ((1 - q.y) * r.height) / 2 + r.top - e.clientY,
+      )
+    }
+    const curve = editing && m().curves?.find((c) => c.id === editing)
+    if (curve?.control && distance(V(curve.control)) <= 11)
+      return { curve, from: V(curve.control) }
+    let best = null,
+      min = 10,
+      depth = Infinity
+    const point = new T.Vector3()
+    m().points.forEach((xyz, id) => {
+      if (owner(m(), id) !== objects.inside) return
+      const d = distance(point.fromArray(xyz))
+      if (d < min || (d === min && q.z < depth)) {
+        min = d
+        depth = q.z
+        best = { id, from: point.clone() }
+      }
+    })
+    return best
+  }
+  function indicate(p, active = false) {
+    canvas.style.cursor = p ? (active ? 'grabbing' : 'grab') : ''
+    gripDot.visible = !!p
+    if (p) {
+      gripDot.position.copy(p)
+      gripDot.scale.setScalar(pixel(p) * 6)
+    }
+  }
+  function moveGrip(e) {
+    const { from, curve, id, x, y } = grip
+    const dx = e.clientX - x,
+      dy = e.clientY - y
+    if (!grip.moved && Math.hypot(dx, dy) <= 5) return
+    grip.moved = true
+    gesture.cancel()
+    const p = dragPoint(
+      cam,
+      'view',
+      from,
+      dx,
+      dy,
+      canvas.clientWidth,
+      canvas.clientHeight,
+    )
+    grip.next = null
+    if (!p) return
+    const xyz = p.toArray()
+    const draft = { ...m(), points: m().points.slice() }
+    if (!curve) draft.points[id] = xyz
+    const lines = []
+    let valid = xyz.every((v) => Number.isFinite(v) && Math.abs(v) <= 1e6)
+    for (const [a, b] of grip.edges) {
+      const u = V(draft.points[a]),
+        v = V(draft.points[b])
+      if (same(u, v)) valid = false
+      lines.push(u, v)
+    }
+    for (const c of grip.curves) {
+      const fn = evaluate(draft, curve ? { ...c, control: xyz } : c)
+      if (!fn) {
+        valid = false
+        continue
+      }
+      const pts = samples(fn)
+      for (let i = 1; i < pts.length; i++) lines.push(pts[i - 1], pts[i])
+    }
+    if (!grip.line) {
+      grip.line = new T.LineSegments(
+        new T.BufferGeometry(),
+        new T.LineBasicMaterial({ depthTest: false, transparent: true }),
+      )
+      grip.line.renderOrder = 8
+      world.add(grip.line)
+    }
+    const geo = grip.line.geometry
+    if (!geo.attributes.position && lines.length) geo.setFromPoints(lines)
+    else if (lines.length) {
+      if (geo.attributes.position.count < lines.length) {
+        geo.dispose()
+        grip.line.geometry = new T.BufferGeometry().setFromPoints(lines)
+      } else geo.setFromPoints(lines)
+    }
+    grip.line.visible = lines.length > 0
+    grip.line.geometry.setDrawRange(0, lines.length)
+    grip.line.frustumCulled = false
+    grip.line.material.color.setHex(valid ? 0x0089ed : 0xd93030)
+    if (editing) {
+      const c = curve ?? grip.curves.find((c) => c.id === editing)
+      if (c?.control) {
+        const mark = curve ? p : V(c.control)
+        handle.position.copy(mark)
+        helpers.geometry.setFromPoints([
+          V(draft.points[c.start]),
+          mark,
+          V(draft.points[c.end]),
+        ])
+      }
+    }
+    indicate(p, true)
+    if (valid) grip.next = xyz
+  }
+  function finishGrip(commit = false) {
+    const g = grip
+    grip = null
+    indicate(null)
+    if (!g) return
+    if (g.line) dispose(g.line)
+    if (g.moved || g.curve) {
+      mouse = null
+      validClick = false
+      gesture.cancel()
+    }
+    preview()
+    if (!commit || !g.moved || g.source !== m()) return
+    if (g.next && g.from.distanceToSquared(V(g.next)) < 1e-12) return
+    const { curve, id, next } = g
+    const reject = () => toast('无法移动到此处，已保留原位置')
+    if (!next) return reject()
+    const draft = structuredClone(m())
+    if (curve) draft.curves.find((c) => c.id === curve.id).control = next
+    else if (!moveVertexTo(draft, id, next)) return reject()
+    for (const f of draft.faces) {
+      if (
+        (curve ? f.sides?.includes(curve.id) : f.ids.includes(id)) &&
+        !triangles(draft, f).length
+      )
+        return reject()
+    }
+    if (app.commit(() => (app.d.draft = draft))) {
+      if (!curve) {
+        vertex = id
+        editing = selected = null
+      }
+      pickedLine = pickedFace = null
+      cursor.snapTarget = null
+    }
+    redraw()
+  }
   // TrackballControls reads the button mapping on pointerdown, before drawing.
   canvas.addEventListener(
     'pointerdown',
     (e) => {
+      if (grip) stopInput()
       const rotate = e.button === 0 && e.shiftKey
       ctrl.mouseButtons.LEFT = rotate ? ctrl.mouseButtons.RIGHT : null
       if (rotate || e.button === 2) {
@@ -1541,8 +1715,34 @@ export function studio(app, edit) {
     validClick = false
     dragging = false
     mouse = [e.clientX, e.clientY]
+    const hit = gripAt(e)
+    if (hit) {
+      clearHover()
+      const { id, curve } = hit
+      grip = {
+        ...hit,
+        x: e.clientX,
+        y: e.clientY,
+        source: m(),
+        edges: curve ? [] : m().edges.filter((edge) => edge.includes(id)),
+        curves: curve
+          ? [curve]
+          : (m().curves ?? []).filter((c) => c.start === id || c.end === id),
+      }
+      canvas.setPointerCapture(e.pointerId)
+      indicate(hit.from, true)
+    }
   })
   canvas.addEventListener('pointermove', (e) => {
+    if (grip) return e.buttons === 1 ? moveGrip(e) : stopInput()
+    if (!e.buttons) {
+      const hit = gripAt(e)
+      indicate(hit?.from)
+      if (hit?.curve) {
+        clearHover()
+        return
+      }
+    }
     gesture.moved(e.clientX, e.clientY)
     if (!measuring && stroke.active && mouse && e.buttons === 1) {
       const dx = e.clientX - mouse[0],
@@ -1607,6 +1807,11 @@ export function studio(app, edit) {
     } else hover(e)
   })
   canvas.addEventListener('pointerup', (e) => {
+    if (grip) {
+      if (e.button !== 0) return stopInput()
+      moveGrip(e)
+      finishGrip(true)
+    }
     if (dragging) {
       dragging = false
       mouse = null
@@ -1632,7 +1837,22 @@ export function studio(app, edit) {
     gesture.click(e.clientX, e.clientY, e.detail, () => position(e), confirm)
   })
   canvas.addEventListener('pointercancel', stopInput)
+  canvas.addEventListener('lostpointercapture', () => {
+    if (grip) stopInput()
+  })
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (grip) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      }
+    },
+    { capture: true, passive: false },
+  )
   canvas.addEventListener('pointerleave', () => {
+    if (grip) return
+    indicate(null)
     clearHover()
     gesture.cancel()
     mouse = null
@@ -2441,6 +2661,10 @@ export function studio(app, edit) {
       return !!flight
     },
     key(e) {
+      if (grip) {
+        if (e.key === 'Escape') stopInput()
+        return
+      }
       if (flight) return flight.down(e)
       if (measuring && e.key === 'Escape') return action('measure')
       if (e.key === 'Alt' && pointer) hover(pointer, true)
