@@ -42,7 +42,10 @@ const partFormat = (project) =>
   (project.draft.version === 3 ? 1 : 0) |
   (project.assets.some((a) => a.version === 3) ? 2 : 0)
 let baseline = null,
-  conflict = false
+  conflict = false,
+  revision = 0,
+  waiting = false,
+  saveError = ''
 function suspend() {
   if (locked || conflict) return
   conflict = true
@@ -94,11 +97,22 @@ const app = {
     if (mode === 'space') view.reset()
   },
 }
-function save() {
-  if (locked || conflict) return head()
+function save(rollbackOnFailure = false) {
+  if (!rollbackOnFailure) revision++
+  if (locked || conflict || waiting) {
+    saveError = locked
+      ? '原记录读取异常，请导出副本，勿覆盖原记录'
+      : conflict
+        ? '存储已变更或不可访问，请导出副本后再刷新'
+        : '另一个页面占用保存权限，请关闭其他筑间页面后重试'
+    head()
+    return false
+  }
   if (d.walls.length > wallLimit) {
     saved = false
-    return head()
+    saveError = '超过 800 面墙，已暂停保存'
+    head()
+    return false
   }
   try {
     if (localStorage.getItem(key) !== baseline) return suspend()
@@ -121,9 +135,13 @@ function save() {
     priorFormat = format
     baseline = raw
     saved = true
-  } catch {
+  } catch (error) {
     saved = false
-    toast('浏览器存储空间不足，请导出项目备份')
+    saveError =
+      error.name === 'QuotaExceededError'
+        ? '浏览器存储空间不足，请导出项目备份'
+        : '无法读写浏览器存储或创建备份，请导出项目备份'
+    toast(saveError)
   }
   head()
   return saved
@@ -162,9 +180,12 @@ function commit(fn, struct = false, requireSave = false) {
   }
   if (before !== after) {
     // Destructive batch edits must persist before consuming either history stack.
-    if (requireSave && !save()) {
+    if (requireSave && !save(true)) {
       d = JSON.parse(before)
-      toast('未能保存，已取消操作')
+      toast(
+        '已取消操作。' +
+          (conflict ? '存储已变更或不可访问，请导出副本后再刷新' : saveError),
+      )
       return false
     }
     undo.push({ before, mode, free: mode === 'space' && view?.free })
@@ -213,7 +234,7 @@ function restore(from, to) {
 }
 function head() {
   $('header').innerHTML =
-    `<div class="identity"><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#087968"/><path d="m7 12 11-6 11 6v12l-11 6L7 24zm0 0 11 6 11-6M18 18v12M12.5 9l11 6v6l-5.5 3" stroke="white" stroke-linejoin="round" stroke-width="2"/></svg>筑间</div><i></i><button data-go="file" class="filename"><span>${esc(d.name)}</span>${icon('ChevronDown', 15)}</button><small role="status" class="saved ${saved ? '' : 'warning'}">${saved ? icon('CheckCheck', 15) + '已保存' : locked ? '自动保存暂停' : conflict ? '多页编辑 · 请另存' : d.walls.length > wallLimit ? '超出 800 面墙 · 暂停保存' : '未保存 · 请导出'}</small></div><nav>${[
+    `<div class="identity"><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#087968"/><path d="m7 12 11-6 11 6v12l-11 6L7 24zm0 0 11 6 11-6M18 18v12M12.5 9l11 6v6l-5.5 3" stroke="white" stroke-linejoin="round" stroke-width="2"/></svg>筑间</div><i></i><button data-go="file" class="filename"><span>${esc(d.name)}</span>${icon('ChevronDown', 15)}</button><small role="status" class="saved ${saved ? '' : 'warning'}">${saved ? icon('CheckCheck', 15) + '已保存' : locked ? '自动保存暂停' : conflict ? '多页编辑 · 请另存' : waiting ? '等待其他页面释放保存权限' : d.walls.length > wallLimit ? '超出 800 面墙 · 暂停保存' : '未保存 · 请导出'}</small></div><nav>${[
       ['plan', 'LayoutDashboard', '户型绘制'],
       ['space', 'Box', '三维空间'],
       ['studio', 'PencilRuler', '三维工坊'],
@@ -614,18 +635,38 @@ window.addEventListener('beforeunload', (e) => {
   }
 })
 if (navigator.locks) {
-  let release
-  const acquire = () =>
+  let release, controller
+  // Queue behind another tab. Grant access only if the original bytes still
+  // match. Never replay a cancelled edit or write simply because a tab closed.
+  function acquire() {
+    if (locked || conflict) return
+    controller = new AbortController()
+    const { signal } = controller
+    const previousSaved = saved,
+      previousRevision = revision
+    waiting = true
+    saved = false
+    head()
     navigator.locks
-      .request(key, { ifAvailable: true }, (lock) => {
-        if (!lock) return suspend()
+      .request(key, { signal }, (lock) => {
+        if (signal.aborted || !lock) return
+        waiting = false
+        if (conflict || localStorage.getItem(key) !== baseline) return suspend()
+        saved = previousSaved && revision === previousRevision
+        head()
         return new Promise((resolve) => {
           release = resolve
         })
       })
-      .catch(() => suspend())
+      .catch(() => {
+        if (!signal.aborted) suspend()
+      })
+  }
   acquire()
-  window.addEventListener('pagehide', () => release?.())
+  window.addEventListener('pagehide', () => {
+    controller?.abort()
+    release?.()
+  })
   window.addEventListener('pageshow', (e) => {
     if (e.persisted) acquire()
   })

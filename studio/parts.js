@@ -316,30 +316,53 @@ export function separate(m, units, name) {
   }
   return id
 }
-export function contact(m, ids) {
+export function connectionPlan(m, ids) {
   if (ids.size !== 2 || parts(m).some((p) => ids.has(p.id) && p.group))
     throw Error('请选择两个未编组的物体')
   const [a, b] = [...ids].map((id) => unitFor(m, new Set([id])))
-  if (
-    a.curves.length ||
-    b.curves.length ||
-    [...a.faces, ...b.faces].some((i) => m.faces[i].sweep)
-  )
-    throw Error('暂不连接含曲线或扫掠面的物体')
+  if ([...a.faces, ...b.faces].some((i) => m.faces[i].sweep))
+    throw Error('暂不连接含扫掠面的物体')
   if (
     (a.points.size + a.edges.length) * (b.points.size + b.edges.length) >
     500000
   )
     throw Error('物体过大，请先分离需要连接的部件')
   const vec = (i) => new Vector3(...m.points[i])
+  // Match one-to-one across owners only. Never weld by screen proximity.
+  const pairs = new Map(),
+    targets = new Set()
+  for (const i of a.points)
+    for (const j of b.points) {
+      if (vec(i).distanceTo(vec(j)) > EPS) continue
+      if (pairs.has(j) || targets.has(i))
+        throw Error('同一位置有多个端点，无法确定对应关系')
+      pairs.set(j, i)
+      targets.add(i)
+    }
+  if (pairs.size > 1 || a.curves.length || b.curves.length) {
+    if (!pairs.size) throw Error('含曲线的物体需要重合端点才能连接')
+    const key = (x, y) => Math.min(x, y) + ':' + Math.max(x, y)
+    const edges = new Set(a.edges.map((k) => key(...m.edges[k])))
+    for (const k of b.edges) {
+      const [x, y] = m.edges[k].map((i) => pairs.get(i))
+      if (x !== undefined && y !== undefined && edges.has(key(x, y)))
+        throw Error('存在重叠边，请保留独立或使用编组')
+    }
+    for (const k of [...a.curves, ...b.curves]) {
+      const { start, end } = m.curves[k]
+      const matched = a.points.has(start) ? targets : pairs
+      if (matched.has(start) && matched.has(end))
+        throw Error('曲线两端均重合，请先排除重叠边')
+    }
+    return { pairs, points: Array.from(targets, vec) }
+  }
   let point
   function hit(p) {
     if (point && point.distanceTo(p) > EPS)
       throw Error('存在多处接触或重叠，请保留独立或使用编组')
     point = p
   }
-  for (const i of a.points)
-    for (const j of b.points) if (vec(i).distanceTo(vec(j)) <= EPS) hit(vec(i))
+  for (const i of targets) hit(vec(i))
   for (const [u, v] of [
     [a, b],
     [b, a],
@@ -361,20 +384,32 @@ export function contact(m, ids) {
       if (p) hit(p)
     }
   if (!point) throw Error('未找到共同端点或真实线段交点')
-  return point
+  return { points: [point] }
+}
+export function contact(m, ids) {
+  return connectionPlan(m, ids).points[0]
 }
 export function connect(m, ids) {
-  const p = contact(m, ids)
+  const plan = connectionPlan(m, ids)
   const [a, b] = ids
-  const i = confirmVertex(m, p, false, a),
-    j = confirmVertex(m, p, false, b)
-  const remap = (k) => {
-    const n = k === j ? i : k
-    return n > j ? n - 1 : n
+  const pairs = plan.pairs ?? new Map()
+  if (!plan.pairs) {
+    const i = confirmVertex(m, plan.points[0], false, a)
+    const j = confirmVertex(m, plan.points[0], false, b)
+    pairs.set(j, i)
   }
-  m.points.splice(j, 1)
-  m.owners.splice(j, 1)
-  m.owners = m.owners.map((k) => (k === b ? a : k))
+  // Compact once, including when the retained indices follow removed ones.
+  const indices = new Map()
+  m.points = m.points.filter((_, i) => {
+    if (pairs.has(i)) return false
+    indices.set(i, indices.size)
+    return true
+  })
+  const remap = (k) => indices.get(pairs.get(k) ?? k)
+  m.owners = m.owners
+    .filter((_, i) => !pairs.has(i))
+    .map((k) => (k === b ? a : k))
+  delete m.parts.find((p) => p.id === a).recipe
   m.edges = m.edges.map((e) => e.map(remap))
   for (const c of m.curves) {
     c.start = remap(c.start)

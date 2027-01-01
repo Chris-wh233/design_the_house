@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { blank, base } from '../geometry.js'
-import { primitive, triangles, V, table } from '../model.js'
+import { primitive, contours, triangles, V, table } from '../model.js'
 import { read } from '../project.js'
 import { eraseUnits, eraseDraft } from '../studio/erase.js'
 import { confirmVertex } from '../studio/topology.js'
@@ -9,6 +9,7 @@ import {
   addPart,
   transform,
   contact,
+  connectionPlan,
   connect,
   group,
   expand,
@@ -183,4 +184,78 @@ test('已接触端点合并时不改变旁边物体的归属，曲线引用随�
   connect(m, new Set([a, b]))
   assert.deepEqual(m.owners, [a, other, other])
   roundtrip(m)
+})
+
+function curvedSides() {
+  const m = blank(),
+    a = addPart(m, 'A'),
+    b = addPart(m, 'B')
+  for (const [part, height] of [
+    [a, 0],
+    [b, 100],
+    [a, 100],
+  ]) {
+    for (const [x, z] of [
+      [0, 0],
+      [300, 0],
+      [300, 200],
+      [0, 200],
+    ]) {
+      m.points.push([x, height + x / 10, z])
+      m.owners.push(part)
+    }
+  }
+  for (const n of [0, 4]) {
+    for (let i = 0; i < 4; i++) m.edges.push([n + i, n + ((i + 1) % 4)])
+    m.faces.push({ ids: [n, n + 1, n + 2, n + 3], color: '#abcdef', method: 0 })
+  }
+  for (let i = 0; i < 4; i++) {
+    const [x, y, z] = m.points[i]
+    m.curves.push({
+      id: 'c' + i,
+      type: 'quadraticBezier',
+      start: i + 8,
+      end: i,
+      control: [x * 0.8 + 30, y + 50, z * 0.8 + 20],
+    })
+  }
+  return { m, a, b }
+}
+test('曲线侧壁跨物体显式连接，双向选择都能填四面并重载', () => {
+  for (const reverse of [true, false]) {
+    const { m, a, b } = curvedSides(),
+      ids = new Set(reverse ? [b, a] : [a, b])
+    const before = structuredClone(m)
+    assert.equal(contours(m).length, 0)
+    assert.equal(connectionPlan(m, ids).points.length, 4)
+    assert.deepEqual(m, before)
+    connect(m, ids)
+    assert.equal(m.points.length, 8)
+    assert.equal(m.parts.length, 1)
+    assert.deepEqual(
+      m.curves.map((c) => c.control),
+      before.curves.map((c) => c.control),
+    )
+    for (let i = 4; i > 0; i--) {
+      const options = contours(m)
+      assert.equal(options.length, i)
+      m.faces.push({ ...options[0], method: 0, color: '#abcdef' })
+    }
+    assert.ok(m.faces.every((f) => triangles(m, f).length))
+    assert.equal(contours(m).length, 0)
+    roundtrip(m)
+  }
+})
+test('拒绝近似接触及多义端点，保留原模型', () => {
+  for (const offset of [0, 0.001]) {
+    const { m, a, b } = curvedSides()
+    if (offset) for (const p of m.points.slice(8)) p[1] += offset
+    else {
+      m.points.push([...m.points[8]])
+      m.owners.push(a)
+    }
+    const before = structuredClone(m)
+    assert.throws(() => connect(m, new Set([a, b])))
+    assert.deepEqual(m, before)
+  }
 })

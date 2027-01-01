@@ -10,7 +10,7 @@ import {
   unitOwner,
   prune,
   group,
-  contact,
+  connectionPlan,
   connect,
   addPart,
   transform,
@@ -197,24 +197,31 @@ export function partPanel(app, showContact, changed) {
       return commit((d) => group(d, ids, action === 'group'))
     if (action === 'connect') {
       try {
-        const hit = contact(m, ids)
-        const xyz = hit
+        const { points, pairs } = connectionPlan(m, ids)
+        const xyz = points[0]
           .toArray()
           .map((n) => +n.toFixed(4))
           .join('，')
         confirm(
           '连接预览',
-          '唯一接点 XYZ（mm）为 ' +
-            xyz +
-            '。在这里共享端点，必要时拆分直线。两个物体将合为一个，可一次撤销。',
+          pairs
+            ? '将连接标出的 ' +
+                points.length +
+                ' 对重合端点，不拆分线条。两个物体将合为一个，可一次撤销。'
+            : '唯一接点 XYZ（mm）为 ' +
+                xyz +
+                '。在这里共享端点，必要时拆分直线。两个物体将合为一个，可一次撤销。',
           () =>
             commit(
               (d) => connect(d, ids),
-              () => select([ids.values().next().value]),
+              () => {
+                reset()
+                inside = ids.values().next().value
+              },
               true,
             ),
         )
-        return showContact(hit)
+        return showContact(points)
       } catch (error) {
         return toast(error.message)
       }

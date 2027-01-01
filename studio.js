@@ -120,11 +120,11 @@ export function studio(app, edit) {
     redraw()
     focusCanvas()
   })
-  function showContact(point) {
+  function showContact(points) {
     const dialog = $('dialog')
     dialog.classList.add('preview-form')
     const marker = new T.Points(
-      new T.BufferGeometry().setFromPoints([point]),
+      new T.BufferGeometry().setFromPoints(points),
       new T.PointsMaterial({
         color: 0xff6a00,
         depthTest: false,
